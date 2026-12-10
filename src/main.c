@@ -326,10 +326,10 @@ void modifyBlock(int action) {
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
     if (yoffset > 0) {
         selectedBlock--;
-        if (selectedBlock < 1) selectedBlock = 6;
+        if (selectedBlock < 1) selectedBlock = 7;
     } else if (yoffset < 0) {
         selectedBlock++;
-        if (selectedBlock > 6) selectedBlock = 1;
+        if (selectedBlock > 7) selectedBlock = 1;
     }
 
     if (selectedBlock == 1) printf("Selected: [1] Grass Block\n");
@@ -338,6 +338,7 @@ void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
     if (selectedBlock == 4) printf("Selected: [4] Power Switch (Press F to flip!)\n");
     if (selectedBlock == 5) printf("Selected: [5] Circuit Wire\n");
     if (selectedBlock == 6) printf("Selected: [6] Circuit Lamp\n");
+    if (selectedBlock == 7) printf("Selected: [7] Inverter / NOT Gate\n");
 }
 
 float crosshairVertices[] = {
@@ -510,6 +511,45 @@ void updateCircuits(void) {
         head++;
         for (int d = 0; d < 6; d++) {
             int nx = cx + dirs[d][0], ny = cy + dirs[d][1], nz = cz + dirs[d][2];
+            if (inBounds(nx, ny, nz) && !powered[nx][ny][nz]) {
+                int b = world[nx][ny][nz];
+                if (b == 5 || b == 6) {
+                    powered[nx][ny][nz] = 1;
+                    if (b == 5) {
+                        qx[tail] = nx; qy[tail] = ny; qz[tail] = nz; tail++;
+                    }
+                }
+            }
+        }
+    }
+
+    int dirs2[6][3] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    for (int x = 0; x < WORLD_X; x++) {
+        for (int y = 0; y < WORLD_Y; y++) {
+            for (int z = 0; z < WORLD_Z; z++) {
+                if (world[x][y][z] == 7) {
+                    int hasInput = 0;
+                    for (int d = 0; d < 6; d++) {
+                        int nx = x + dirs2[d][0], ny = y + dirs2[d][1], nz = z + dirs2[d][2];
+                        if (inBounds(nx, ny, nz) && powered[nx][ny][nz] &&
+                            (world[nx][ny][nz] == 4 || world[nx][ny][nz] == 5)) {
+                            hasInput = 1;
+                            break;
+                        }
+                    }
+                    if (!hasInput) {
+                        powered[x][y][z] = 1;
+                        qx[tail] = x; qy[tail] = y; qz[tail] = z; tail++;
+                    }
+                }
+            }
+        }
+    }
+    while (head < tail) {
+        int cx = qx[head], cy = qy[head], cz = qz[head];
+        head++;
+        for (int d = 0; d < 6; d++) {
+            int nx = cx + dirs2[d][0], ny = cy + dirs2[d][1], nz = cz + dirs2[d][2];
             if (inBounds(nx, ny, nz) && !powered[nx][ny][nz]) {
                 int b = world[nx][ny][nz];
                 if (b == 5 || b == 6) {
@@ -790,7 +830,7 @@ int main(void) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SAMPLES, 4); 
 
-    GLFWwindow* window = glfwCreateWindow(1920, 1080, "Limited Engine (Beta 0.2)", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(1920, 1080, "Limited Engine (Beta 0.2.1)", NULL, NULL);
     if (!window) {
         printf("Failed to create window\n");
         glfwTerminate();
@@ -1004,6 +1044,7 @@ glEnableVertexAttribArray(1);
         if (glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS) selectedBlock = 4;
         if (glfwGetKey(window, GLFW_KEY_5) == GLFW_PRESS) selectedBlock = 5;
         if (glfwGetKey(window, GLFW_KEY_6) == GLFW_PRESS) selectedBlock = 6;
+        if (glfwGetKey(window, GLFW_KEY_7) == GLFW_PRESS) selectedBlock = 7;
 
         static int fWasPressed = 0;
         int fPressed = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
@@ -1066,6 +1107,9 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                         } else if (type == 6) {
                             if (powered[x][y][z])  glUniform3f(tintLoc, 2.0f, 1.8f, 0.3f);
                             else                   glUniform3f(tintLoc, 0.35f, 0.35f, 0.4f);
+                        } else if (type == 7) {
+                            if (powered[x][y][z])  glUniform3f(tintLoc, 0.2f, 1.6f, 2.0f);
+                            else                   glUniform3f(tintLoc, 0.25f, 0.15f, 0.45f);
                         } else {
                             glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
                         }

@@ -1,8 +1,8 @@
-# Limited Engine (Beta 0.2)
+# Limited Engine (Beta 0.2.1)
 
 A cross-platform 3D voxel builder, circuit simulator, Lua 5.4 scripting playground, and rigid-body physics sandbox written in pure C with OpenGL 3.3, GLFW, GLAD, cglm, stb_image, Lua 5.4, and Nuklear.
 
-## What's New in Beta 0.2
+## What's New in Beta 0.2.1
 - **32×16×32 3-Layer World + Hidden-Block Culling:** Expanded terrain with 2 Dirt layers + Grass surface and automatic occlusion culling for high FPS.
 - **Real Embedded Lua 5.4 Scripting (`</> Code`):** Write real Lua loops and scripts (`spawn_toy`, `set_block`, `set_gravity`, `explode`, `clear`, `reset`) with 1-click **Paste** and **Copy** buttons.
 - **Redstone-Style Circuits:** Power Switches (`4` + `F`), Conductive Wires (`5`), Circuit Lamps (`6`), and remote wire-triggered TNT detonation.
