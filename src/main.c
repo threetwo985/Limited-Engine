@@ -790,7 +790,7 @@ int main(void) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SAMPLES, 4); 
 
-    GLFWwindow* window = glfwCreateWindow(1920, 1080, "My C OpenGL Engine", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(1920, 1080, "Limited Engine (Beta 0.2)", NULL, NULL);
     if (!window) {
         printf("Failed to create window\n");
         glfwTerminate();

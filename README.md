@@ -1,4 +1,4 @@
-# My C OpenGL Voxel & Physics Sandbox (Beta 0.2)
+# Limited Engine (Beta 0.2)
 
 A cross-platform 3D voxel builder, circuit simulator, Lua 5.4 scripting playground, and rigid-body physics sandbox written in pure C with OpenGL 3.3, GLFW, GLAD, cglm, stb_image, Lua 5.4, and Nuklear.
 
