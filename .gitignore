@@ -1,0 +1,8 @@
+engine
+*.dat
+*.o
+AppDir/
+appimagetool
+*.AppImage
+*.exe
+*.a
