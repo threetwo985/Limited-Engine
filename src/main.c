@@ -195,7 +195,7 @@ const char* fragmentShaderSource = "#version 330 core\n"
     "\n"
     "   float brightness = 0.45 + 0.55 * sunLight;\n"
     "   vec3 lit = texColor.rgb * brightness * tintColor * VertColor * vec3(1.06, 0.98, 0.90);\n"
-    "   float fogFactor = clamp((gl_FragCoord.z / gl_FragCoord.w - 45.0) / 140.0, 0.0, 0.78);\n"
+    "   float fogFactor = clamp((gl_FragCoord.z / gl_FragCoord.w - 75.0) / 240.0, 0.0, 0.78);\n"
     "   vec3 fogColor = vec3(0.78, 0.54, 0.44);\n"
     "   FragColor = vec4(mix(lit, fogColor, fogFactor), texColor.a);\n"
     "}\0";
@@ -267,11 +267,12 @@ void mouse_callback(GLFWwindow* window, double xposIn, double yposIn) {
     glm_vec3_normalize_to(front, camFront);
 }
 
-#define WORLD_X 128
-#define WORLD_Y 64
-#define WORLD_Z 128
-int world[WORLD_X][WORLD_Y][WORLD_Z] = {0};
+#define WORLD_X 256
+#define WORLD_Y 96
+#define WORLD_Z 256
+unsigned char world[WORLD_X][WORLD_Y][WORLD_Z] = {0};
 int worldMeshDirty = 1;
+int maxWorldY = 36;
 int gameState = 0;
 char newWorldName[64] = "MyNewWorld";
 int newWorldNameLen = 10;
@@ -280,7 +281,7 @@ char newWorldSeedStr[32] = "1337";
 int newWorldSeedLen = 4;
 unsigned int worldVAO = 0, worldVBO = 0;
 int worldVertexCount = 0;
-#define MAX_BATCH_VERTS 2500000
+#define MAX_BATCH_VERTS 6500000
 float* batchVerts = NULL;
 
 int inBounds(int x, int y, int z) {
@@ -310,8 +311,8 @@ int isInShadow(int x, int y, int z) {
     return 0;
 }
 
-int switchOn[WORLD_X][WORLD_Y][WORLD_Z] = {0};
-int powered[WORLD_X][WORLD_Y][WORLD_Z] = {0};
+unsigned char switchOn[WORLD_X][WORLD_Y][WORLD_Z] = {0};
+unsigned char powered[WORLD_X][WORLD_Y][WORLD_Z] = {0};
 
 int selectedBlock = 1;
 
@@ -336,7 +337,8 @@ void modifyBlock(int action) {
             if (action == 0) {
                 world[bx][by][bz] = 0; worldMeshDirty = 1;
             } else if (action == 1 && inBounds(prevX, prevY, prevZ)) {
-                if (world[prevX][prevY][prevZ] == 0 || world[prevX][prevY][prevZ] == 10) { world[prevX][prevY][prevZ] = selectedBlock; worldMeshDirty = 1; }
+                if (world[prevX][prevY][prevZ] == 0 || world[prevX][prevY][prevZ] == 10) { if (prevY + 2 > maxWorldY) maxWorldY = prevY + 2;
+                    world[prevX][prevY][prevZ] = selectedBlock; worldMeshDirty = 1; }
             }
             return;
         }
@@ -407,9 +409,9 @@ void loadWorld(const char* filename) {
 
 int showSaveMenu = 0;
 
-#define MAX_PHYS_BOXES 100
+#define MAX_PHYS_BOXES 10000
 
-#define MAX_PHYS_BOXES 100
+#define MAX_PHYS_BOXES 10000
 
 typedef struct {
     vec3 pos;
@@ -418,16 +420,26 @@ typedef struct {
     int blockType;
     int toyType;
     float life;
+    int sleeping;
+    float sleepTimer;
 } PhysicsBox;
 
 PhysicsBox physBoxes[MAX_PHYS_BOXES] = {0};
 float worldGravity = -18.0f;
 int grabbedBox = -1;
 
+int nextBoxCursor = 0;
 void spawnPhysicsToy(int blockType, int toyType, float throwSpeed) {
-    for (int i = 0; i < MAX_PHYS_BOXES; i++) {
+    if (toyType == 5) {
+        int sparks = 0;
+        for (int k = 0; k < MAX_PHYS_BOXES; k++) if (physBoxes[k].active && physBoxes[k].toyType == 5) sparks++;
+        if (sparks >= 150) return;
+    }
+    for (int step = 0; step < MAX_PHYS_BOXES; step++) {
+        int i = (nextBoxCursor + step) % MAX_PHYS_BOXES;
         if (!physBoxes[i].active) {
-            physBoxes[i].active = 1;
+            nextBoxCursor = (i + 1) % MAX_PHYS_BOXES;
+            physBoxes[i].active = 1; physBoxes[i].sleeping = 0; physBoxes[i].sleepTimer = 0.0f;
             physBoxes[i].blockType = blockType;
             physBoxes[i].toyType = toyType;
 
@@ -472,7 +484,7 @@ void detonateTNT(int tntIdx) {
         vec3 diff;
         glm_vec3_sub(physBoxes[j].pos, boomPos, diff);
         float dist = glm_vec3_norm(diff);
-        if (dist < 6.5f) {
+        if (dist < 6.5f) { physBoxes[j].sleeping = 0; physBoxes[j].sleepTimer = 0.0f;
             if (physBoxes[j].toyType == 1 && dist < 3.5f) {
                 detonateTNT(j);
             } else {
@@ -530,7 +542,7 @@ static int l_set_block(lua_State* L) {
     int y = (int)luaL_checkinteger(L, 2);
     int z = (int)luaL_checkinteger(L, 3);
     int id = (int)luaL_checkinteger(L, 4);
-    if (inBounds(x, y, z)) { world[x][y][z] = id; worldMeshDirty = 1; }
+    if (inBounds(x, y, z)) { if (y + 2 > maxWorldY) maxWorldY = y + 2; world[x][y][z] = id; worldMeshDirty = 1; }
     return 0;
 }
 
@@ -567,7 +579,8 @@ void updateCircuits(void) {
     int head = 0, tail = 0;
 
     for (int x = 0; x < WORLD_X; x++) {
-        for (int y = 0; y < WORLD_Y; y++) {
+        int scanY = (maxWorldY + 2 < WORLD_Y) ? (maxWorldY + 2) : WORLD_Y;
+        for (int y = 0; y < scanY; y++) {
             for (int z = 0; z < WORLD_Z; z++) {
                 if (world[x][y][z] == 4 && switchOn[x][y][z]) {
                     powered[x][y][z] = 1;
@@ -693,7 +706,11 @@ void updatePhysics(float dt) {
 
             glm_vec3_sub(targetPos, physBoxes[i].pos, pullDir);
             glm_vec3_scale(pullDir, 15.0f, physBoxes[i].vel);
-        } else if (physBoxes[i].toyType != 3) {
+            physBoxes[i].sleeping = 0;
+            physBoxes[i].sleepTimer = 0.0f;
+        } else {
+            if (physBoxes[i].sleeping) continue;
+            if (physBoxes[i].toyType != 3) {
 
             physBoxes[i].vel[1] += worldGravity * dt;
         }
@@ -751,43 +768,76 @@ void updatePhysics(float dt) {
             physBoxes[i].vel[2] *= (i == grabbedBox) ? 0.0f : bounce;
         }
 
+            if (physBoxes[i].toyType == 0 || physBoxes[i].toyType == 1) {
+                float spdSq = physBoxes[i].vel[0]*physBoxes[i].vel[0] + physBoxes[i].vel[1]*physBoxes[i].vel[1] + physBoxes[i].vel[2]*physBoxes[i].vel[2];
+                if (spdSq < 0.02f) {
+                    physBoxes[i].sleepTimer += dt;
+                    if (physBoxes[i].sleepTimer >= 0.6f) {
+                        glm_vec3_zero(physBoxes[i].vel);
+                        physBoxes[i].sleeping = 1;
+                    }
+                } else {
+                    physBoxes[i].sleepTimer = 0.0f;
+                }
+            }
+        }
+
         if (physBoxes[i].pos[1] < -10.0f) {
             physBoxes[i].active = 0;
         }
     }
 
+    static int gridHead[128][128];
+    static int gridNext[MAX_PHYS_BOXES];
+    memset(gridHead, -1, sizeof(gridHead));
     for (int i = 0; i < MAX_PHYS_BOXES; i++) {
-        if (!physBoxes[i].active) continue;
-        for (int j = i + 1; j < MAX_PHYS_BOXES; j++) {
-            if (!physBoxes[j].active) continue;
+        if (!physBoxes[i].active || physBoxes[i].toyType >= 4) continue;
+        int gx = ((int)floorf(physBoxes[i].pos[0])) & 127;
+        int gz = ((int)floorf(physBoxes[i].pos[2])) & 127;
+        gridNext[i] = gridHead[gx][gz];
+        gridHead[gx][gz] = i;
+    }
 
-            if (physBoxes[i].toyType >= 4 || physBoxes[j].toyType >= 4) continue;
-
-            float dx = physBoxes[j].pos[0] - physBoxes[i].pos[0];
-            float dy = physBoxes[j].pos[1] - physBoxes[i].pos[1];
-            float dz = physBoxes[j].pos[2] - physBoxes[i].pos[2];
-
-            float overlapX = 0.5f - fabsf(dx);
-            float overlapY = 0.5f - fabsf(dy);
-            float overlapZ = 0.5f - fabsf(dz);
-
-            if (overlapX > 0.0f && overlapY > 0.0f && overlapZ > 0.0f) {
-                if (overlapY < overlapX && overlapY < overlapZ) {
-                    if (physBoxes[i].pos[1] > physBoxes[j].pos[1]) {
-                        if (i != grabbedBox) physBoxes[i].pos[1] += overlapY;
-                        physBoxes[i].vel[1] = 0.0f;
-                    } else {
-                        if (j != grabbedBox) physBoxes[j].pos[1] += overlapY;
-                        physBoxes[j].vel[1] = 0.0f;
+    for (int i = 0; i < MAX_PHYS_BOXES; i++) {
+        if (!physBoxes[i].active || physBoxes[i].toyType >= 4) continue;
+        int cx = (int)floorf(physBoxes[i].pos[0]);
+        int cz = (int)floorf(physBoxes[i].pos[2]);
+        for (int ox = -1; ox <= 1; ox++) {
+            for (int oz = -1; oz <= 1; oz++) {
+                int j = gridHead[(cx + ox) & 127][(cz + oz) & 127];
+                while (j != -1) {
+                    if (j > i) {
+                        if (!(physBoxes[i].sleeping && physBoxes[j].sleeping)) {
+                            float dx = physBoxes[j].pos[0] - physBoxes[i].pos[0];
+                            float dy = physBoxes[j].pos[1] - physBoxes[i].pos[1];
+                            float dz = physBoxes[j].pos[2] - physBoxes[i].pos[2];
+                            float overlapX = 0.5f - fabsf(dx);
+                            float overlapY = 0.5f - fabsf(dy);
+                            float overlapZ = 0.5f - fabsf(dz);
+                            if (overlapX > 0.0f && overlapY > 0.0f && overlapZ > 0.0f) {
+                                physBoxes[i].sleeping = 0; physBoxes[i].sleepTimer = 0.0f;
+                                physBoxes[j].sleeping = 0; physBoxes[j].sleepTimer = 0.0f;
+                                if (overlapY < overlapX && overlapY < overlapZ) {
+                                    if (physBoxes[i].pos[1] > physBoxes[j].pos[1]) {
+                                        if (i != grabbedBox) physBoxes[i].pos[1] += overlapY;
+                                        physBoxes[i].vel[1] = 0.0f;
+                                    } else {
+                                        if (j != grabbedBox) physBoxes[j].pos[1] += overlapY;
+                                        physBoxes[j].vel[1] = 0.0f;
+                                    }
+                                } else if (overlapX < overlapZ) {
+                                    float push = (dx >= 0 ? overlapX : -overlapX) * 0.5f;
+                                    if (i != grabbedBox) physBoxes[i].pos[0] -= push;
+                                    if (j != grabbedBox) physBoxes[j].pos[0] += push;
+                                } else {
+                                    float push = (dz >= 0 ? overlapZ : -overlapZ) * 0.5f;
+                                    if (i != grabbedBox) physBoxes[i].pos[2] -= push;
+                                    if (j != grabbedBox) physBoxes[j].pos[2] += push;
+                                }
+                            }
+                        }
                     }
-                } else if (overlapX < overlapZ) {
-                    float push = (dx >= 0 ? overlapX : -overlapX) * 0.5f;
-                    if (i != grabbedBox) physBoxes[i].pos[0] -= push;
-                    if (j != grabbedBox) physBoxes[j].pos[0] += push;
-                } else {
-                    float push = (dz >= 0 ? overlapZ : -overlapZ) * 0.5f;
-                    if (i != grabbedBox) physBoxes[i].pos[2] -= push;
-                    if (j != grabbedBox) physBoxes[j].pos[2] += push;
+                    j = gridNext[j];
                 }
             }
         }
@@ -810,12 +860,15 @@ void generateWorld(int mode, unsigned int seed) {
     srand(seed);
     for (int x = 0; x < WORLD_X; x++) {
         for (int z = 0; z < WORLD_Z; z++) {
-            int topY = 7;
+            int topY = 7; // Flat world sits at 8 layers (y = 0..7)
             if (mode == 1) {
-                float h = sinf(x * 0.08f + seed * 0.01f) * 3.5f + cosf(z * 0.08f - seed * 0.01f) * 3.5f + sinf((x + z) * 0.16f) * 1.8f;
-                topY = 7 + (int)roundf(h);
-                if (topY < 4) topY = 4;
-                if (topY > 22) topY = 22;
+                // 12-layer base (y = 0..11) + hills climbing up to 16 layers above (up to y = 27)
+                float h = (sinf(x * 0.045f + seed * 0.01f) + 1.0f) * 3.5f
+                        + (cosf(z * 0.045f - seed * 0.01f) + 1.0f) * 3.5f
+                        + sinf((x + z) * 0.11f) * 2.0f;
+                topY = 11 + (int)roundf(h);
+                if (topY < 8)  topY = 8;
+                if (topY > 27) topY = 27;
             }
             for (int y = 0; y <= topY - 3; y++) world[x][y][z] = 3;
             world[x][topY - 2][z] = 2;
@@ -837,7 +890,7 @@ void generateWorld(int mode, unsigned int seed) {
         }
     }
     if (mode == 1) {
-        for (int w = 0; w < 18; w++) {
+        for (int w = 0; w < 45; w++) {
             float wx = 12.0f + (rand() % (WORLD_X - 24));
             float wz = 12.0f + (rand() % (WORLD_Z - 24));
             float wy = (w < 7) ? 13.0f : (3.0f + (rand() % 8));
@@ -856,7 +909,7 @@ void generateWorld(int mode, unsigned int seed) {
                         }
                 wx += cosf(wyaw) * cosf(wpitch) * 1.3f; wy += sinf(wpitch) * 1.1f; wz += sinf(wyaw) * cosf(wpitch) * 1.3f;
                 if (wy < 3.0f) { wy = 3.0f; wpitch = fabsf(wpitch); }
-                if (wy > 16.0f) wpitch = -0.35f;
+                if (wy > 24.0f) wpitch = -0.35f;
                 wyaw += ((rand() % 100) - 50) * 0.012f; wpitch += ((rand() % 100) - 50) * 0.006f;
                 if (wpitch > 0.5f) wpitch = 0.5f;
                 if (wpitch < -0.6f) wpitch = -0.6f;
@@ -892,18 +945,18 @@ void generateWorld(int mode, unsigned int seed) {
         }
     }
     if (mode == 1) {
-        for (int c = 0; c < 15; c++) {
+        for (int c = 0; c < 120; c++) {
             physBoxes[c].active = 1;
             physBoxes[c].blockType = 3;
             physBoxes[c].toyType = 6;
             physBoxes[c].life = (c % 5) * 0.4f;
-            physBoxes[c].pos[0] = 48.0f + (rand() % 32);
-            physBoxes[c].pos[1] = 18.0f;
-            physBoxes[c].pos[2] = 48.0f + (rand() % 32);
+            physBoxes[c].pos[0] = 24.0f + (rand() % 208);
+            physBoxes[c].pos[1] = 28.0f;
+            physBoxes[c].pos[2] = 24.0f + (rand() % 208);
             glm_vec3_zero(physBoxes[c].vel);
         }
     }
-    camPos[0] = 64.0f; camPos[1] = 14.0f; camPos[2] = 76.0f;
+    camPos[0] = 128.0f; camPos[1] = 26.0f; camPos[2] = 140.0f;
     worldMeshDirty = 1;
 }
 void resetWorld(void) { generateWorld(newWorldType, (unsigned int)atoi(newWorldSeedStr)); }
@@ -1258,7 +1311,7 @@ glEnableVertexAttribArray(1);
      }
 
         updatePhysics(deltaTime);
-        static int prevPow[WORLD_X][WORLD_Y][WORLD_Z]; updateCircuits(); if (memcmp(prevPow, powered, sizeof(powered)) != 0) { memcpy(prevPow, powered, sizeof(powered)); worldMeshDirty = 1; }
+        static unsigned char prevPow[WORLD_X][WORLD_Y][WORLD_Z]; updateCircuits(); if (memcmp(prevPow, powered, sizeof(powered)) != 0) { memcpy(prevPow, powered, sizeof(powered)); worldMeshDirty = 1; }
  
         glClearColor(0.78f, 0.54f, 0.44f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1267,7 +1320,7 @@ glEnableVertexAttribArray(1);
         vec3 target;
         glm_vec3_add(camPos, camFront, target);
         glm_lookat(camPos, target, camUp, view);
-        glm_perspective(glm_rad(45.0f), 1920.0f / 1080.0f, 0.1f, 260.0f, proj);
+        glm_perspective(glm_rad(45.0f), 1920.0f / 1080.0f, 0.1f, 480.0f, proj);
 
         glUseProgram(shaderProgram);
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -1418,13 +1471,20 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 if (physBoxes[i].toyType == 1)      glUniform3f(tintLoc, 1.5f, 0.2f, 0.2f);
                 else if (physBoxes[i].toyType == 2) glUniform3f(tintLoc, 0.2f, 1.4f, 1.5f);
                 else if (physBoxes[i].toyType == 3) glUniform3f(tintLoc, 1.2f, 0.3f, 1.5f);
+                else if (physBoxes[i].blockType == 4) glUniform3f(tintLoc, 0.2f, 1.8f, 0.3f);
+                else if (physBoxes[i].blockType == 5) glUniform3f(tintLoc, 2.0f, 0.25f, 0.1f);
+                else if (physBoxes[i].blockType == 6) glUniform3f(tintLoc, 2.0f, 1.8f, 0.3f);
+                else if (physBoxes[i].blockType == 7) glUniform3f(tintLoc, 0.2f, 1.6f, 2.0f);
+                else if (physBoxes[i].blockType == 8) glUniform3f(tintLoc, 0.85f, 0.55f, 0.28f);
+                else if (physBoxes[i].blockType == 9) glUniform3f(tintLoc, 1.8f, 0.25f, 0.2f);
+                else if (physBoxes[i].blockType == 11) glUniform3f(tintLoc, 0.45f, 1.15f, 0.40f);
                 else                                glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
             }
 
              glm_mat4_mulN((mat4 *[]){&proj, &view, &model}, 3, mvp);
              glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
              glUniform1i(shadowLoc, isInShadow((int)roundf(physBoxes[i].pos[0]), (int)roundf(physBoxes[i].pos[1]), (int)roundf(physBoxes[i].pos[2])));
-             glDrawArrays(GL_TRIANGLES, (physBoxes[i].blockType - 1) * 36, 36);
+             int bt = physBoxes[i].blockType; int uvOff = (bt == 1) ? 0 : ((bt == 2 || bt == 8) ? 36 : 72); glDrawArrays(GL_TRIANGLES, uvOff, 36);
          }
      }
 
@@ -1458,7 +1518,7 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
 
          if (gameState == 0) {
             if (nk_begin(ctx, "LIMITED ENGINE - Beta 0.3", nk_rect(660, 260, 600, 420), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
-                nk_layout_row_dynamic(ctx, 45, 1); nk_label(ctx, "LIMITED ENGINE (Beta 0.3 - 128x64x128)", NK_TEXT_CENTERED);
+                nk_layout_row_dynamic(ctx, 45, 1); nk_label(ctx, "LIMITED ENGINE (Beta 0.3 - 256x96x256)", NK_TEXT_CENTERED);
                 nk_layout_row_dynamic(ctx, 60, 1);
                 if (nk_button_label(ctx, "Play / Create New World")) gameState = 1;
                 if (nk_button_label(ctx, "Load Saved World"))        gameState = 2;
@@ -1507,11 +1567,15 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
          if (nk_button_label(ctx, "Bouncy Box"))   spawnPhysicsToy(3, 2, 7.0f);
          if (nk_button_label(ctx, "Zero-G Box"))   spawnPhysicsToy(3, 3, 5.0f);
          if (nk_button_label(ctx, "+ Chicken"))    spawnPhysicsToy(3, 6, 4.0f);
-         if (nk_button_label(ctx, "Cube Rain (10)")) {
-             for (int i = 0; i < 10; i++) spawnPhysicsBox((i % 3) + 1, 3.0f + i);
+         if (nk_button_label(ctx, "+100 Mix")) {
+             for (int i = 0; i < 100; i++) {
+                 int bType = ((i % 10) == 8) ? 11 : ((i % 10) + 1);
+                 int tType = (i % 7 == 0) ? 2 : ((i % 11 == 0) ? 3 : 0);
+                 spawnPhysicsToy(bType, tType, 4.0f + (i % 16) * 0.8f);
+             }
          }
          if (nk_button_label(ctx, worldGravity == 0.0f ? "Gravity: OFF" : "Gravity: ON")) {
-             worldGravity = (worldGravity == 0.0f) ? -18.0f : 0.0f;
+             worldGravity = (worldGravity == 0.0f) ? -18.0f : 0.0f; for (int k = 0; k < MAX_PHYS_BOXES; k++) { physBoxes[k].sleeping = 0; physBoxes[k].sleepTimer = 0.0f; }
          }
          if (nk_button_label(ctx, "Clear Cubes")) {
              for (int i = 0; i < MAX_PHYS_BOXES; i++) physBoxes[i].active = 0;
