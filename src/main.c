@@ -1,8 +1,14 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
+#if defined(_WIN32)
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+#else
 #include <lua5.4/lua.h>
 #include <lua5.4/lauxlib.h>
 #include <lua5.4/lualib.h>
+#endif
 #include <cglm/cglm.h>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
