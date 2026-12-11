@@ -183,7 +183,7 @@ const char* fragmentShaderSource = "#version 330 core\n"
     "uniform vec3 tintColor;\n"
     "void main() {\n"
     "   vec2 pixelCoord = clamp(TexCoord * 512.0, floor(TexCoord * 32.0 - 0.001) * 16.0 + 0.1, (floor(TexCoord * 32.0 - 0.001) + 1.0) * 16.0 - 0.1);\n"
-    "   vec4 texColor = texture(ourTexture, pixelCoord / 512.0);\n   if (texColor.a < 0.1) discard;\n"
+    "   vec4 texColor = texture(ourTexture, pixelCoord / 512.0);\n   if (texColor.a < 0.1) discard;\n   if (texColor.a < 0.1) discard;\n"
     "\n"
     "   vec3 normal = normalize(cross(dFdx(FragPos), dFdy(FragPos)));\n"
     "   vec3 sunDir = normalize(vec3(0.65, 0.65, 0.35));\n"
@@ -936,7 +936,9 @@ void rebuildWorldMesh(void) {
                     int tile = 2;
                     if (type == 1) tile = (f == 5) ? 0 : ((f == 4) ? 1 : 3);
                     else if (type == 9) tile = (f == 4 || f == 5) ? 12 : 9;
+                    else if (type == 9) tile = (f == 4 || f == 5) ? 12 : 9;
                     else if (type == 2 || type == 8) tile = 1;
+                    else if (type == 11) tile = 11;
                     float u0 = tile * 0.03125f, u1 = u0 + 0.03125f;
                     int occ = 0;
                     for (int ox = -1; ox <= 1; ox++)
