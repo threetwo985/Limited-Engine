@@ -4,8 +4,8 @@
 A fast 3D voxel builder, circuit simulator, Lua 5.4 scripting playground, and rigid-body physics sandbox written in pure C with OpenGL 3.3, GLFW, GLAD, cglm, stb_image, Lua 5.4, and Nuklear.
 
 ## Download & Play (No Terminal Needed!)
-- **Windows:** Download `LimitedEngine-Windows-Beta0.3.zip`, extract all files into a folder, and double-click **`LimitedEngine-Windows.exe`**.
-- **Linux:** Download `LimitedEngine-Linux-Beta0.3.zip`, extract all files into a folder, and double-click **`Play Limited Engine.sh`** (or run `./LimitedEngine-Linux`).
+- **Windows:** Download [LimitedEngine-Windows-Beta0.3.zip](https://github.com), extract all files into a folder, and double-click **`LimitedEngine-Windows.exe`**.
+- **Linux:** Download [LimitedEngine-Linux-Beta0.3.zip](https://github.com), extract all files into a folder, and double-click **`Play Limited Engine.sh`** (or run `./LimitedEngine-Linux`).
 
 ## What's New in Beta 0.3
 - **128×64×128 8-Layer World + Single-Draw-Call Per-Face Mesh Batching:** Over 1 million blocks rendered in a single GPU draw call with voxel corner Ambient Occlusion (AO) and golden-hour horizon fog.
