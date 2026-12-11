@@ -1,24 +1,14 @@
-# Limited Engine (Beta 0.2.1)
+# Limited Engine (Beta 0.3)
 
-A cross-platform 3D voxel builder, circuit simulator, Lua 5.4 scripting playground, and rigid-body physics sandbox written in pure C with OpenGL 3.3, GLFW, GLAD, cglm, stb_image, Lua 5.4, and Nuklear.
+A fast 3D voxel builder, circuit simulator, Lua 5.4 scripting playground, and rigid-body physics sandbox written in pure C with OpenGL 3.3, GLFW, GLAD, cglm, stb_image, Lua 5.4, and Nuklear.
 
-## What's New in Beta 0.2.1
-- **32×16×32 3-Layer World + Hidden-Block Culling:** Expanded terrain with 2 Dirt layers + Grass surface and automatic occlusion culling for high FPS.
-- **Real Embedded Lua 5.4 Scripting (`</> Code`):** Write real Lua loops and scripts (`spawn_toy`, `set_block`, `set_gravity`, `explode`, `clear`, `reset`) with 1-click **Paste** and **Copy** buttons.
-- **Redstone-Style Circuits:** Power Switches (`4` + `F`), Conductive Wires (`5`), Circuit Lamps (`6`), and remote wire-triggered TNT detonation.
-- **Physics Toys & Destructible Voxels:** TNT Crates (with expanding fireball, 12 flying sparks, chain reactions, and voxel craters), Super Bouncy Boxes, and Zero-G Boxes.
-- **Custom Pixel-Art Texture Atlas (`atlas.png`):** Loads custom 512×512 PNG texture atlases via `stb_image.h`.
+## Download & Play (No Terminal Needed!)
+- **Windows:** Download `LimitedEngine-Windows-Beta0.3.zip`, extract all files into a folder, and double-click **`LimitedEngine-Windows.exe`**.
+- **Linux:** Download `LimitedEngine-Linux-Beta0.3.zip`, extract all files into a folder, and double-click **`Play Limited Engine.sh`** (or run `./LimitedEngine-Linux`).
 
-## Controls
-- **WASD + Mouse:** Fly and look around (`SPACE` = Up, `Shift` = Down, `ESC` = Quit)
-- **1–6 / Scroll Wheel:** Select block (`1` Grass, `2` Dirt, `3` Stone, `4` Power Switch, `5` Wire, `6` Lamp)
-- **E / R:** Place / Break block
-- **F:** Flip Power Switch ON / OFF
-- **G / Left-Click Hold:** Throw physics cube / Gravity Gun grab
-- **B:** Detonate all active TNT crates
-
-## Build & Run (Linux)
-```bash
-sudo apt install -y libglfw3-dev liblua5.4-dev
-gcc src/main.c src/glad.c -Iinclude -lglfw -lGL -llua5.4 -lm -ldl -o engine && ./engine
-```
+## What's New in Beta 0.3
+- **128×64×128 8-Layer World + Single-Draw-Call Per-Face Mesh Batching:** Over 1 million blocks rendered in a single GPU draw call with voxel corner Ambient Occlusion (AO) and golden-hour horizon fog.
+- **Main Menu & "Create New World" Screen:** Generate **8-Layer Flat** worlds or **Rolling Hills** with **Oak Trees**, **3D Winding Worm Caves**, and **Walk-Through Tall Grass** using custom seeds.
+- **New Blocks (`1`–`11`):** Grass (`1`), Dirt (`2`), Stone (`3`), Power Switch (`4`), Wire (`5`), Lamp (`6`), NOT Gate (`7`), **Wood Log (`8`)**, **TNT Voxel Block (`9`)**, **Walk-Through Tall Grass (`0`)**, and **See-Through Tree Leaves (`11`)**.
+- **Articulated 3D Chickens:** Multi-part hopping chickens with red combs, orange beaks, big eyes, flapping wings, and walking legs!
+- **3D Target Block Highlight Wireframe** + **Embedded Lua 5.4 (`</> Code`)**.
