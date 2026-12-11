@@ -1,8 +1,6 @@
 # Limited Engine (Beta 0.3)
 
-(<img width="1920" height="1080" alt="Screenshot from 2026-12-10 21-52-52" src="https://github.com/user-attachments/assets/51d224b5-d2b0-413f-ab5a-5e3c318d84bd" />
-.png)
-
+<img width="1920" height="1080" alt="Screenshot from 2026-12-10 21-52-52" src="https://github.com/user-attachments/assets/51d224b5-d2b0-413f-ab5a-5e3c318d84bd" />
 A fast 3D voxel builder, circuit simulator, Lua 5.4 scripting playground, and rigid-body physics sandbox written in pure C with OpenGL 3.3, GLFW, GLAD, cglm, stb_image, Lua 5.4, and Nuklear.
 
 ## Download & Play (No Terminal Needed!)
