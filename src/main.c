@@ -865,6 +865,33 @@ void generateWorld(int mode, unsigned int seed) {
     }
     for (int i = 0; i < MAX_PHYS_BOXES; i++) physBoxes[i].active = 0;
     if (mode == 1) {
+        for (int w = 0; w < 18; w++) {
+            float wx = 12.0f + (rand() % (WORLD_X - 24));
+            float wz = 12.0f + (rand() % (WORLD_Z - 24));
+            float wy = (w < 7) ? 13.0f : (3.0f + (rand() % 8));
+            float wyaw = (rand() % 360) * 0.01745f;
+            float wpitch = (w < 7) ? -0.45f : (((rand() % 100) - 50) * 0.006f);
+            int steps = 45 + (rand() % 45);
+            for (int st = 0; st < steps; st++) {
+                float rad = 2.1f + (rand() % 10) * 0.1f;
+                int rCeil = (int)ceilf(rad);
+                for (int dx = -rCeil; dx <= rCeil; dx++)
+                    for (int dy = -rCeil; dy <= rCeil; dy++)
+                        for (int dz = -rCeil; dz <= rCeil; dz++) {
+                            int bx = (int)roundf(wx) + dx, by = (int)roundf(wy) + dy, bz = (int)roundf(wz) + dz;
+                            if (by >= 2 && by < WORLD_Y - 1 && inBounds(bx, by, bz) && dx*dx + dy*dy + dz*dz <= rad*rad)
+                                if (world[bx][by][bz] != 8 && world[bx][by][bz] != 11) world[bx][by][bz] = 0;
+                        }
+                wx += cosf(wyaw) * cosf(wpitch) * 1.3f; wy += sinf(wpitch) * 1.1f; wz += sinf(wyaw) * cosf(wpitch) * 1.3f;
+                if (wy < 3.0f) { wy = 3.0f; wpitch = fabsf(wpitch); }
+                if (wy > 16.0f) wpitch = -0.35f;
+                wyaw += ((rand() % 100) - 50) * 0.012f; wpitch += ((rand() % 100) - 50) * 0.006f;
+                if (wpitch > 0.5f) wpitch = 0.5f;
+                if (wpitch < -0.6f) wpitch = -0.6f;
+            }
+        }
+    }
+    if (mode == 1) {
         for (int c = 0; c < 15; c++) {
             physBoxes[c].active = 1;
             physBoxes[c].blockType = 3;
