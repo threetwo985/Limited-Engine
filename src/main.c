@@ -161,28 +161,32 @@ float vertices[] = {
 const char* vertexShaderSource = "#version 330 core\n"
     "layout (location = 0) in vec3 apos;\n"
     "layout (location = 1) in vec2 aTex;\n"
+    "layout (location = 2) in vec3 aColor;\n"
     "out vec2 TexCoord;\n"
+    "out vec3 VertColor;\n"
     "out vec3 FragPos;\n"
     "uniform mat4 mvp;\n"
     "void main() {\n"
     "   gl_Position = mvp * vec4(apos, 1.0);\n"
     "   TexCoord = aTex;\n"
     "   FragPos = apos;\n"
+    "   VertColor = aColor;\n"
     "}\0";
 
 const char* fragmentShaderSource = "#version 330 core\n"
     "out vec4 FragColor;\n"
     "in vec2 TexCoord;\n"
     "in vec3 FragPos;\n"
+    "in vec3 VertColor;\n"
     "uniform sampler2D ourTexture;\n"
     "uniform int inShadow;\n"
     "uniform vec3 tintColor;\n"
     "void main() {\n"
     "   vec2 pixelCoord = clamp(TexCoord * 512.0, floor(TexCoord * 32.0 - 0.001) * 16.0 + 0.1, (floor(TexCoord * 32.0 - 0.001) + 1.0) * 16.0 - 0.1);\n"
-    "   vec4 texColor = texture(ourTexture, pixelCoord / 512.0);\n"
+    "   vec4 texColor = texture(ourTexture, pixelCoord / 512.0);\n   if (texColor.a < 0.1) discard;\n"
     "\n"
     "   vec3 normal = normalize(cross(dFdx(FragPos), dFdy(FragPos)));\n"
-    "   vec3 sunDir = normalize(vec3(0.45, 0.85, 0.35));\n"
+    "   vec3 sunDir = normalize(vec3(0.65, 0.65, 0.35));\n"
     "   float sunLight = max(dot(normal, sunDir), 0.0);\n"
     "\n"
     "   if (inShadow == 1) {\n"
@@ -190,7 +194,10 @@ const char* fragmentShaderSource = "#version 330 core\n"
     "   }\n"
     "\n"
     "   float brightness = 0.45 + 0.55 * sunLight;\n"
-    "   FragColor = vec4(texColor.rgb * brightness * tintColor, texColor.a);\n"
+    "   vec3 lit = texColor.rgb * brightness * tintColor * VertColor * vec3(1.06, 0.98, 0.90);\n"
+    "   float fogFactor = clamp((gl_FragCoord.z / gl_FragCoord.w - 45.0) / 140.0, 0.0, 0.78);\n"
+    "   vec3 fogColor = vec3(0.78, 0.54, 0.44);\n"
+    "   FragColor = vec4(mix(lit, fogColor, fogFactor), texColor.a);\n"
     "}\0";
 
 void setTileColor(unsigned char* atlas, int tileX, int tileY, unsigned char r, unsigned char g, unsigned char b) {
@@ -260,10 +267,21 @@ void mouse_callback(GLFWwindow* window, double xposIn, double yposIn) {
     glm_vec3_normalize_to(front, camFront);
 }
 
-#define WORLD_X 32
-#define WORLD_Y 16
-#define WORLD_Z 32
+#define WORLD_X 128
+#define WORLD_Y 64
+#define WORLD_Z 128
 int world[WORLD_X][WORLD_Y][WORLD_Z] = {0};
+int worldMeshDirty = 1;
+int gameState = 0;
+char newWorldName[64] = "MyNewWorld";
+int newWorldNameLen = 10;
+int newWorldType = 1;
+char newWorldSeedStr[32] = "1337";
+int newWorldSeedLen = 4;
+unsigned int worldVAO = 0, worldVBO = 0;
+int worldVertexCount = 0;
+#define MAX_BATCH_VERTS 2500000
+float* batchVerts = NULL;
 
 int inBounds(int x, int y, int z) {
     return x >= 0 && x < WORLD_X &&
@@ -316,9 +334,9 @@ void modifyBlock(int action) {
 
         if (inBounds(bx, by, bz) && world[bx][by][bz] != 0) {
             if (action == 0) {
-                world[bx][by][bz] = 0;
+                world[bx][by][bz] = 0; worldMeshDirty = 1;
             } else if (action == 1 && inBounds(prevX, prevY, prevZ)) {
-                world[prevX][prevY][prevZ] = selectedBlock;
+                if (world[prevX][prevY][prevZ] == 0 || world[prevX][prevY][prevZ] == 10) { world[prevX][prevY][prevZ] = selectedBlock; worldMeshDirty = 1; }
             }
             return;
         }
@@ -332,10 +350,10 @@ void modifyBlock(int action) {
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
     if (yoffset > 0) {
         selectedBlock--;
-        if (selectedBlock < 1) selectedBlock = 6;
+        if (selectedBlock < 1) selectedBlock = 11;
     } else if (yoffset < 0) {
         selectedBlock++;
-        if (selectedBlock > 6) selectedBlock = 1;
+        if (selectedBlock > 11) selectedBlock = 1;
     }
 
     if (selectedBlock == 1) printf("Selected: [1] Grass Block\n");
@@ -379,7 +397,9 @@ void saveWorld(const char* filename) {
 void loadWorld(const char* filename) {
     FILE* f = fopen(filename, "rb");
     if (f) {
-        size_t read = fread(world, sizeof(world), 1, f);
+        size_t read = fseek(f, 0, SEEK_END); long fsz = ftell(f); fseek(f, 0, SEEK_SET);
+    if (fsz != (long)sizeof(world)) { printf("Incompatible old save size!\n"); fclose(f); return; }
+    fread(world, sizeof(world), 1, f);
         fclose(f);
         if (read == 1) printf("World loaded from %s!\n", filename);
     }
@@ -441,7 +461,7 @@ void detonateTNT(int tntIdx) {
             for (int z = cz - 2; z <= cz + 2; z++) {
                 if (y >= 0 && inBounds(x, y, z)) {
                     float dist = sqrtf((x-cx)*(x-cx) + (y-cy)*(y-cy) + (z-cz)*(z-cz));
-                    if (dist <= 2.4f) world[x][y][z] = 0;
+                    if (dist <= 2.6f) { world[x][y][z] = 0; worldMeshDirty = 1; }
                 }
             }
         }
@@ -510,7 +530,7 @@ static int l_set_block(lua_State* L) {
     int y = (int)luaL_checkinteger(L, 2);
     int z = (int)luaL_checkinteger(L, 3);
     int id = (int)luaL_checkinteger(L, 4);
-    if (inBounds(x, y, z)) world[x][y][z] = id;
+    if (inBounds(x, y, z)) { world[x][y][z] = id; worldMeshDirty = 1; }
     return 0;
 }
 
@@ -541,9 +561,9 @@ static int l_clear(lua_State* L) {
 
 void updateCircuits(void) {
     memset(powered, 0, sizeof(powered));
-    int qx[WORLD_X * WORLD_Y * WORLD_Z];
-    int qy[WORLD_X * WORLD_Y * WORLD_Z];
-    int qz[WORLD_X * WORLD_Y * WORLD_Z];
+    static int qx[WORLD_X * WORLD_Y * WORLD_Z];
+    static int qy[WORLD_X * WORLD_Y * WORLD_Z];
+    static int qz[WORLD_X * WORLD_Y * WORLD_Z];
     int head = 0, tail = 0;
 
     for (int x = 0; x < WORLD_X; x++) {
@@ -642,6 +662,17 @@ void updatePhysics(float dt) {
     for (int i = 0; i < MAX_PHYS_BOXES; i++) {
         if (!physBoxes[i].active) continue;
 
+        if (physBoxes[i].toyType == 6) { // Chicken AI: wanders and hops around!
+            physBoxes[i].life -= dt;
+            if (physBoxes[i].life <= 0.0f) {
+                float ang = (rand() % 360) * 0.01745f;
+                float spd = 1.8f + (rand() % 15) * 0.1f;
+                physBoxes[i].vel[0] = cosf(ang) * spd;
+                physBoxes[i].vel[2] = sinf(ang) * spd;
+                if (fabsf(physBoxes[i].vel[1]) < 0.2f) physBoxes[i].vel[1] = 4.8f; // Hop!
+                physBoxes[i].life = 1.2f + (rand() % 20) * 0.1f;
+            }
+        }
         if (physBoxes[i].toyType == 4 || physBoxes[i].toyType == 5) {
             physBoxes[i].life -= dt;
             if (physBoxes[i].life <= 0.0f) {
@@ -673,7 +704,7 @@ void updatePhysics(float dt) {
         int gx = (int)roundf(physBoxes[i].pos[0]);
         int gy = (int)roundf(physBoxes[i].pos[1]);
         int gz = (int)roundf(physBoxes[i].pos[2]);
-        if (inBounds(gx, gy, gz) && world[gx][gy][gz] != 0) {
+        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10)) {
             if (physBoxes[i].toyType == 1 && i != grabbedBox && fabsf(physBoxes[i].vel[0]) > 8.5f) {
                 detonateTNT(i);
                 continue;
@@ -686,7 +717,7 @@ void updatePhysics(float dt) {
         gx = (int)roundf(physBoxes[i].pos[0]);
         gy = (int)roundf(physBoxes[i].pos[1] - 0.25f);
         gz = (int)roundf(physBoxes[i].pos[2]);
-        if (inBounds(gx, gy, gz) && world[gx][gy][gz] != 0) {
+        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10)) {
             if (physBoxes[i].toyType == 1 && i != grabbedBox && fabsf(physBoxes[i].vel[1]) > 8.5f) {
                 detonateTNT(i);
                 continue;
@@ -711,7 +742,7 @@ void updatePhysics(float dt) {
         gx = (int)roundf(physBoxes[i].pos[0]);
         gy = (int)roundf(physBoxes[i].pos[1]);
         gz = (int)roundf(physBoxes[i].pos[2]);
-        if (inBounds(gx, gy, gz) && world[gx][gy][gz] != 0) {
+        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10)) {
             if (physBoxes[i].toyType == 1 && i != grabbedBox && fabsf(physBoxes[i].vel[2]) > 8.5f) {
                 detonateTNT(i);
                 continue;
@@ -772,17 +803,166 @@ int saveExists(const char* filename) {
     return 0;
 }
 
-void resetWorld(void) {
+void generateWorld(int mode, unsigned int seed) {
     memset(world, 0, sizeof(world));
-        memset(switchOn, 0, sizeof(switchOn));
+    memset(switchOn, 0, sizeof(switchOn));
     memset(powered, 0, sizeof(powered));
+    srand(seed);
     for (int x = 0; x < WORLD_X; x++) {
         for (int z = 0; z < WORLD_Z; z++) {
-            world[x][0][z] = 2;
-            world[x][1][z] = 2;
-            world[x][2][z] = 1;
+            int topY = 7;
+            if (mode == 1) {
+                float h = sinf(x * 0.08f + seed * 0.01f) * 3.5f + cosf(z * 0.08f - seed * 0.01f) * 3.5f + sinf((x + z) * 0.16f) * 1.8f;
+                topY = 7 + (int)roundf(h);
+                if (topY < 4) topY = 4;
+                if (topY > 22) topY = 22;
+            }
+            for (int y = 0; y <= topY - 3; y++) world[x][y][z] = 3;
+            world[x][topY - 2][z] = 2;
+            world[x][topY - 1][z] = 2;
+            world[x][topY][z] = 1;
+            if (mode == 1 && x > 4 && x < WORLD_X - 5 && z > 4 && z < WORLD_Z - 5) {
+                int r = rand() % 1000;
+                if (r < 6 && topY + 6 < WORLD_Y) {
+                    for (int ty = 1; ty <= 4; ty++) world[x][topY + ty][z] = 8;
+                    for (int lx = -2; lx <= 2; lx++)
+                        for (int lz = -2; lz <= 2; lz++)
+                            for (int ly = 3; ly <= 5; ly++)
+                                if (inBounds(x+lx, topY+ly, z+lz) && abs(lx) + abs(lz) + abs(ly - 4) <= 3 && world[x+lx][topY+ly][z+lz] == 0)
+                                    world[x+lx][topY+ly][z+lz] = 11;
+                } else if (r < 95 && topY + 1 < WORLD_Y) {
+                    world[x][topY + 1][z] = 10;
+                }
+            }
         }
     }
+    if (mode == 1) {
+        for (int w = 0; w < 18; w++) {
+            float wx = 12.0f + (rand() % (WORLD_X - 24));
+            float wz = 12.0f + (rand() % (WORLD_Z - 24));
+            float wy = (w < 7) ? 13.0f : (3.0f + (rand() % 8));
+            float wyaw = (rand() % 360) * 0.01745f;
+            float wpitch = (w < 7) ? -0.45f : (((rand() % 100) - 50) * 0.006f);
+            int steps = 45 + (rand() % 45);
+            for (int st = 0; st < steps; st++) {
+                float rad = 2.1f + (rand() % 10) * 0.1f;
+                int rCeil = (int)ceilf(rad);
+                for (int dx = -rCeil; dx <= rCeil; dx++)
+                    for (int dy = -rCeil; dy <= rCeil; dy++)
+                        for (int dz = -rCeil; dz <= rCeil; dz++) {
+                            int bx = (int)roundf(wx) + dx, by = (int)roundf(wy) + dy, bz = (int)roundf(wz) + dz;
+                            if (by >= 2 && by < WORLD_Y - 1 && inBounds(bx, by, bz) && dx*dx + dy*dy + dz*dz <= rad*rad)
+                                if (world[bx][by][bz] != 8 && world[bx][by][bz] != 11) world[bx][by][bz] = 0;
+                        }
+                wx += cosf(wyaw) * cosf(wpitch) * 1.3f; wy += sinf(wpitch) * 1.1f; wz += sinf(wyaw) * cosf(wpitch) * 1.3f;
+                if (wy < 3.0f) { wy = 3.0f; wpitch = fabsf(wpitch); }
+                if (wy > 16.0f) wpitch = -0.35f;
+                wyaw += ((rand() % 100) - 50) * 0.012f; wpitch += ((rand() % 100) - 50) * 0.006f;
+                if (wpitch > 0.5f) wpitch = 0.5f;
+                if (wpitch < -0.6f) wpitch = -0.6f;
+            }
+        }
+    }
+    for (int i = 0; i < MAX_PHYS_BOXES; i++) physBoxes[i].active = 0;
+    if (mode == 1) {
+        for (int c = 0; c < 15; c++) {
+            physBoxes[c].active = 1;
+            physBoxes[c].blockType = 3;
+            physBoxes[c].toyType = 6;
+            physBoxes[c].life = (c % 5) * 0.4f;
+            physBoxes[c].pos[0] = 48.0f + (rand() % 32);
+            physBoxes[c].pos[1] = 18.0f;
+            physBoxes[c].pos[2] = 48.0f + (rand() % 32);
+            glm_vec3_zero(physBoxes[c].vel);
+        }
+    }
+    camPos[0] = 64.0f; camPos[1] = 14.0f; camPos[2] = 76.0f;
+    worldMeshDirty = 1;
+}
+void resetWorld(void) { generateWorld(newWorldType, (unsigned int)atoi(newWorldSeedStr)); }
+
+void rebuildWorldMesh(void) {
+    if (!batchVerts) batchVerts = (float*)malloc(MAX_BATCH_VERTS * 8 * sizeof(float));
+    int vCount = 0;
+    static const float fp[6][6][3] = {
+        {{-0.5f,-0.5f,-0.5f},{ 0.5f,-0.5f,-0.5f},{ 0.5f, 0.5f,-0.5f},{ 0.5f, 0.5f,-0.5f},{-0.5f, 0.5f,-0.5f},{-0.5f,-0.5f,-0.5f}},
+        {{-0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{-0.5f, 0.5f, 0.5f},{-0.5f,-0.5f, 0.5f}},
+        {{-0.5f,-0.5f,-0.5f},{-0.5f,-0.5f, 0.5f},{-0.5f, 0.5f, 0.5f},{-0.5f, 0.5f, 0.5f},{-0.5f, 0.5f,-0.5f},{-0.5f,-0.5f,-0.5f}},
+        {{ 0.5f,-0.5f,-0.5f},{ 0.5f,-0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f,-0.5f},{ 0.5f,-0.5f,-0.5f}},
+        {{-0.5f,-0.5f,-0.5f},{ 0.5f,-0.5f,-0.5f},{ 0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f, 0.5f},{-0.5f,-0.5f, 0.5f},{-0.5f,-0.5f,-0.5f}},
+        {{-0.5f, 0.5f,-0.5f},{ 0.5f, 0.5f,-0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{-0.5f, 0.5f, 0.5f},{-0.5f, 0.5f,-0.5f}}
+    };
+    static const int fd[6][3] = {{0,0,-1},{0,0,1},{-1,0,0},{1,0,0},{0,-1,0},{0,1,0}};
+    static const float fuv[6][2] = {{0,1},{1,1},{1,0},{1,0},{0,0},{0,1}};
+
+    for (int x = 0; x < WORLD_X; x++) {
+        for (int y = 0; y < WORLD_Y; y++) {
+            for (int z = 0; z < WORLD_Z; z++) {
+                int type = world[x][y][z];
+                if (type == 0) continue;
+                float r = 1.0f, g = 1.0f, b = 1.0f;
+                if (type == 4) { if (switchOn[x][y][z]) { r=0.2f; g=1.8f; b=0.3f; } else { r=1.1f; g=0.2f; b=0.2f; } }
+                else if (type == 5) { if (powered[x][y][z])  { r=2.0f; g=0.25f; b=0.1f; } else { r=0.45f; g=0.12f; b=0.12f; } }
+                else if (type == 6) { if (powered[x][y][z])  { r=2.0f; g=1.8f; b=0.3f; } else { r=0.35f; g=0.35f; b=0.4f; } }
+                else if (type == 7) { if (powered[x][y][z])  { r=0.2f; g=1.6f; b=2.0f; } else { r=0.25f; g=0.15f; b=0.45f; } }
+                else if (type == 8) { r = 0.85f; g = 0.55f; b = 0.28f; }
+                else if (type == 9) { r = 1.0f; g = 1.0f; b = 1.0f; }
+                else if (type == 10){ r = 1.0f; g = 1.0f; b = 1.0f; }
+                float sh = isInShadow(x, y, z) ? 0.55f : 1.0f;
+                r *= sh; g *= sh; b *= sh;
+
+                if (type == 10) {
+                    if (vCount + 12 >= MAX_BATCH_VERTS) goto done_mesh;
+                    float u0 = 10 * 0.03125f, u1 = u0 + 0.03125f, v0 = 0.0f, v1 = 0.03125f;
+                    float cr[12][5] = {
+                        {-0.35f,-0.5f,-0.35f,u0,v1},{ 0.35f,-0.5f, 0.35f,u1,v1},{ 0.35f, 0.35f, 0.35f,u1,v0},
+                        { 0.35f, 0.35f, 0.35f,u1,v0},{-0.35f, 0.35f,-0.35f,u0,v0},{-0.35f,-0.5f,-0.35f,u0,v1},
+                        {-0.35f,-0.5f, 0.35f,u0,v1},{ 0.35f,-0.5f,-0.35f,u1,v1},{ 0.35f, 0.35f,-0.35f,u1,v0},
+                        { 0.35f, 0.35f,-0.35f,u1,v0},{-0.35f, 0.35f, 0.35f,u0,v0},{-0.35f,-0.5f, 0.35f,u0,v1}
+                    };
+                    for (int k = 0; k < 12; k++) {
+                        int idx = vCount * 8;
+                        batchVerts[idx]=x+cr[k][0]; batchVerts[idx+1]=y+cr[k][1]; batchVerts[idx+2]=z+cr[k][2];
+                        batchVerts[idx+3]=cr[k][3]; batchVerts[idx+4]=cr[k][4];
+                        batchVerts[idx+5]=r; batchVerts[idx+6]=g; batchVerts[idx+7]=b;
+                        vCount++;
+                    }
+                    continue;
+                }
+                for (int f = 0; f < 6; f++) {
+                    int nx = x + fd[f][0], ny = y + fd[f][1], nz = z + fd[f][2];
+                    if (inBounds(nx, ny, nz) && (world[nx][ny][nz] != 0 && world[nx][ny][nz] != 10 && world[nx][ny][nz] != 11)) continue;
+                    if (vCount + 6 >= MAX_BATCH_VERTS) goto done_mesh;
+                    int tile = 2;
+                    if (type == 1) tile = (f == 5) ? 0 : ((f == 4) ? 1 : 3);
+                    else if (type == 9) tile = (f == 4 || f == 5) ? 12 : 9;
+                    else if (type == 2 || type == 8) tile = 1;
+                    float u0 = tile * 0.03125f, u1 = u0 + 0.03125f;
+                    int occ = 0;
+                    for (int ox = -1; ox <= 1; ox++)
+                        for (int oz = -1; oz <= 1; oz++)
+                            if ((ox || oz) && inBounds(nx+ox, ny, nz+oz) && world[nx+ox][ny][nz+oz] != 0 && world[nx+ox][ny][nz+oz] != 10 && world[nx+ox][ny][nz+oz] != 11) occ++;
+                    float ao = 1.0f - (occ * 0.045f);
+                    for (int k = 0; k < 6; k++) {
+                        int idx = vCount * 8;
+                        batchVerts[idx]   = x + fp[f][k][0];
+                        batchVerts[idx+1] = y + fp[f][k][1];
+                        batchVerts[idx+2] = z + fp[f][k][2];
+                        batchVerts[idx+3] = fuv[k][0] ? u1 : u0;
+                        batchVerts[idx+4] = fuv[k][1] ? 0.03125f : 0.0f;
+                        batchVerts[idx+5] = r * ao; batchVerts[idx+6] = g * ao; batchVerts[idx+7] = b * ao;
+                        vCount++;
+                    }
+                }
+            }
+        }
+    }
+done_mesh:
+    worldVertexCount = vCount;
+    glBindVertexArray(worldVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, worldVBO);
+    glBufferData(GL_ARRAY_BUFFER, worldVertexCount * 8 * sizeof(float), batchVerts, GL_DYNAMIC_DRAW);
+    worldMeshDirty = 0;
 }
 
 int main(void) {
@@ -796,7 +976,7 @@ int main(void) {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SAMPLES, 4); 
 
-    GLFWwindow* window = glfwCreateWindow(1920, 1080, "My C OpenGL Engine", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(1920, 1080, "Limited Engine (Beta 0.3)", NULL, NULL);
     if (!window) {
         printf("Failed to create window\n");
         glfwTerminate();
@@ -866,6 +1046,12 @@ glEnableVertexAttribArray(0);
 
 glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
 glEnableVertexAttribArray(1);
+    glVertexAttrib3f(2, 1.0f, 1.0f, 1.0f);
+    glGenVertexArrays(1, &worldVAO); glGenBuffers(1, &worldVBO);
+    glBindVertexArray(worldVAO); glBindBuffer(GL_ARRAY_BUFFER, worldVBO);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0); glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float))); glEnableVertexAttribArray(1);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(5 * sizeof(float))); glEnableVertexAttribArray(2);
 
     unsigned char* atlasData = calloc(512 * 512 * 4, 1);
     setTileColor(atlasData, 0, 0,  60, 180,  75);
@@ -940,7 +1126,7 @@ glEnableVertexAttribArray(1);
         deltaTime = currentFrame - lastFrame;
         lastFrame = currentFrame;
 
-        if (!showCodeEditor) {
+        if (gameState == 3 && !showCodeEditor) {
         float speed = 4.5f * deltaTime;
         vec3 right, move;
 
@@ -1010,6 +1196,11 @@ glEnableVertexAttribArray(1);
         if (glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS) selectedBlock = 4;
         if (glfwGetKey(window, GLFW_KEY_5) == GLFW_PRESS) selectedBlock = 5;
         if (glfwGetKey(window, GLFW_KEY_6) == GLFW_PRESS) selectedBlock = 6;
+        if (glfwGetKey(window, GLFW_KEY_7) == GLFW_PRESS) selectedBlock = 7;
+        if (glfwGetKey(window, GLFW_KEY_8) == GLFW_PRESS) selectedBlock = 8;
+        if (glfwGetKey(window, GLFW_KEY_9) == GLFW_PRESS) selectedBlock = 9;
+        if (glfwGetKey(window, GLFW_KEY_0) == GLFW_PRESS) selectedBlock = 10;
+        if (glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS) gameState = 0;
 
         static int fWasPressed = 0;
         int fPressed = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
@@ -1020,7 +1211,15 @@ glEnableVertexAttribArray(1);
                 int bz = (int)roundf(camPos[2] + camFront[2] * d);
                 if (inBounds(bx, by, bz) && world[bx][by][bz] != 0) {
                     if (world[bx][by][bz] == 4) {
-                        switchOn[bx][by][bz] = !switchOn[bx][by][bz];
+                        switchOn[bx][by][bz] = !switchOn[bx][by][bz]; worldMeshDirty = 1; } else if (world[bx][by][bz] == 9) {
+                        world[bx][by][bz] = 0; worldMeshDirty = 1;
+                        for (int k = 0; k < MAX_PHYS_BOXES; k++) {
+                            if (!physBoxes[k].active) {
+                                physBoxes[k].active = 1; physBoxes[k].blockType = 3; physBoxes[k].toyType = 1;
+                                physBoxes[k].pos[0] = (float)bx; physBoxes[k].pos[1] = (float)by; physBoxes[k].pos[2] = (float)bz;
+                                glm_vec3_zero(physBoxes[k].vel); detonateTNT(k); break;
+                            }
+                        }
                     }
                     break;
                 }
@@ -1030,16 +1229,16 @@ glEnableVertexAttribArray(1);
      }
 
         updatePhysics(deltaTime);
-        updateCircuits();
+        static int prevPow[WORLD_X][WORLD_Y][WORLD_Z]; updateCircuits(); if (memcmp(prevPow, powered, sizeof(powered)) != 0) { memcpy(prevPow, powered, sizeof(powered)); worldMeshDirty = 1; }
  
-        glClearColor(0.35f, 0.52f, 0.72f, 1.0f);
+        glClearColor(0.78f, 0.54f, 0.44f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         mat4 view, proj;
         vec3 target;
         glm_vec3_add(camPos, camFront, target);
         glm_lookat(camPos, target, camUp, view);
-        glm_perspective(glm_rad(45.0f), 1920.0f / 1080.0f, 0.1f, 100.0f, proj);
+        glm_perspective(glm_rad(45.0f), 1920.0f / 1080.0f, 0.1f, 260.0f, proj);
 
         glUseProgram(shaderProgram);
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -1051,36 +1250,17 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
 
         glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
 
-               for (int x = 0; x < WORLD_X; x++) {
-            for (int y = 0; y < WORLD_Y; y++) {
-                for (int z = 0; z < WORLD_Z; z++) {
-                    int type = world[x][y][z];
-                    if (type != 0 && !isBlockHidden(x, y, z)) {
-                        mat4 model, mvp;
-                        glm_mat4_identity(model);
-                        glm_translate(model, (vec3){(float)x, (float)y, (float)z});
-
-                        glm_mat4_mulN((mat4 *[]){&proj, &view, &model}, 3, mvp);
-                        glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
-                        glUniform1i(shadowLoc, isInShadow(x, y, z));
-                          if (type == 4) {
-                            if (switchOn[x][y][z]) glUniform3f(tintLoc, 0.2f, 1.8f, 0.3f);
-                            else                   glUniform3f(tintLoc, 1.1f, 0.2f, 0.2f);
-                        } else if (type == 5) {
-                            if (powered[x][y][z])  glUniform3f(tintLoc, 2.0f, 0.25f, 0.1f);
-                            else                   glUniform3f(tintLoc, 0.45f, 0.12f, 0.12f);
-                        } else if (type == 6) {
-                            if (powered[x][y][z])  glUniform3f(tintLoc, 2.0f, 1.8f, 0.3f);
-                            else                   glUniform3f(tintLoc, 0.35f, 0.35f, 0.4f);
-                        } else {
-                            glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
-                        }
-                        int meshType = (type >= 4) ? 3 : type;
-                        glDrawArrays(GL_TRIANGLES, (meshType - 1) * 36, 36);
-
-                    }
-                }
-            }
+        if (worldMeshDirty) rebuildWorldMesh();
+        {
+            mat4 model, mvp;
+            glm_mat4_identity(model);
+            glm_mat4_mulN((mat4 *[]){&proj, &view, &model}, 3, mvp);
+            glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+            glUniform1i(shadowLoc, 0);
+            glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
+            glBindVertexArray(worldVAO);
+            glDrawArrays(GL_TRIANGLES, 0, worldVertexCount);
+            glBindVertexArray(VAO);
         }
          for (int i = 0; i < MAX_PHYS_BOXES; i++) {
          if (physBoxes[i].active) {
@@ -1101,6 +1281,109 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
             } else if (physBoxes[i].toyType == 5) {
                 glm_scale(model, (vec3){0.18f, 0.18f, 0.18f});
                 glUniform3f(tintLoc, 2.0f, 0.5f, 0.05f);
+            } else if (physBoxes[i].toyType == 6) {
+                float faceYaw = (fabsf(physBoxes[i].vel[0]) + fabsf(physBoxes[i].vel[2]) > 0.05f)
+                                ? atan2f(physBoxes[i].vel[0], physBoxes[i].vel[2]) : (float)i;
+                float flap = (fabsf(physBoxes[i].vel[1]) > 0.35f) ? fabsf(sinf((float)glfwGetTime() * 24.0f)) * 0.65f : 0.05f;
+                int sh = isInShadow((int)roundf(physBoxes[i].pos[0]), (int)roundf(physBoxes[i].pos[1]), (int)roundf(physBoxes[i].pos[2]));
+                glUniform1i(shadowLoc, sh);
+
+                // 1. Body
+                mat4 part; glm_mat4_identity(part);
+                glm_translate(part, physBoxes[i].pos);
+                glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                glm_scale(part, (vec3){0.42f, 0.34f, 0.52f});
+                glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                glUniform3f(tintLoc, 1.85f, 1.82f, 1.75f);
+                glDrawArrays(GL_TRIANGLES, 72, 36);
+
+                // 2. Head
+                glm_mat4_identity(part);
+                glm_translate(part, physBoxes[i].pos);
+                glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                glm_translate(part, (vec3){0.0f, 0.24f, 0.22f});
+                glm_scale(part, (vec3){0.25f, 0.26f, 0.25f});
+                glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                glUniform3f(tintLoc, 1.95f, 1.92f, 1.85f);
+                glDrawArrays(GL_TRIANGLES, 72, 36);
+
+                // 3. Red Comb
+                glm_mat4_identity(part);
+                glm_translate(part, physBoxes[i].pos);
+                glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                glm_translate(part, (vec3){0.0f, 0.40f, 0.22f});
+                glm_scale(part, (vec3){0.08f, 0.10f, 0.18f});
+                glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                glUniform3f(tintLoc, 1.9f, 0.2f, 0.2f);
+                glDrawArrays(GL_TRIANGLES, 72, 36);
+
+                // 4. Orange Beak
+                glm_mat4_identity(part);
+                glm_translate(part, physBoxes[i].pos);
+                glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                glm_translate(part, (vec3){0.0f, 0.22f, 0.39f});
+                glm_scale(part, (vec3){0.14f, 0.08f, 0.14f});
+                glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                glUniform3f(tintLoc, 2.0f, 1.15f, 0.15f);
+                glDrawArrays(GL_TRIANGLES, 72, 36);
+
+                // 4b. Big Expressive Eyes (White sclera + Dark pupils)
+                for (int side = -1; side != 3; side += 2) {
+                    glm_mat4_identity(part);
+                    glm_translate(part, physBoxes[i].pos);
+                    glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                    glm_translate(part, (vec3){side * 0.105f, 0.27f, 0.29f});
+                    glm_scale(part, (vec3){0.09f, 0.11f, 0.09f});
+                    glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                    glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                    glUniform3f(tintLoc, 2.2f, 2.2f, 2.2f);
+                    glDrawArrays(GL_TRIANGLES, 72, 36);
+
+                    glm_mat4_identity(part);
+                    glm_translate(part, physBoxes[i].pos);
+                    glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                    glm_translate(part, (vec3){side * 0.115f, 0.27f, 0.315f});
+                    glm_scale(part, (vec3){0.055f, 0.065f, 0.055f});
+                    glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                    glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                    glUniform3f(tintLoc, 0.05f, 0.05f, 0.08f);
+                    glDrawArrays(GL_TRIANGLES, 72, 36);
+                }
+
+                // 4c. Animated Orange Walking Legs
+                float walkSwing = (fabsf(physBoxes[i].vel[0]) + fabsf(physBoxes[i].vel[2]) != 0.0f)
+                                  ? sinf((float)glfwGetTime() * 18.0f) * 0.55f : 0.0f;
+                for (int side = -1; side != 3; side += 2) {
+                    glm_mat4_identity(part);
+                    glm_translate(part, physBoxes[i].pos);
+                    glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                    glm_translate(part, (vec3){side * 0.11f, -0.20f, 0.02f});
+                    glm_rotate(part, side * walkSwing, (vec3){1, 0, 0});
+                    glm_scale(part, (vec3){0.06f, 0.18f, 0.06f});
+                    glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                    glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                    glUniform3f(tintLoc, 2.0f, 1.15f, 0.15f);
+                    glDrawArrays(GL_TRIANGLES, 72, 36);
+                }
+
+                // 5. Left & Right Flapping Wings
+                for (int side = -1; side <= 1; side += 2) {
+                    glm_mat4_identity(part);
+                    glm_translate(part, physBoxes[i].pos);
+                    glm_rotate(part, faceYaw, (vec3){0, 1, 0});
+                    glm_translate(part, (vec3){side * 0.24f, 0.04f, 0.0f});
+                    glm_rotate(part, side * flap, (vec3){0, 0, 1});
+                    glm_scale(part, (vec3){0.08f, 0.22f, 0.36f});
+                    glm_mat4_mulN((mat4 *[]){&proj, &view, &part}, 3, mvp);
+                    glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                    glUniform3f(tintLoc, 1.65f, 1.60f, 1.55f);
+                    glDrawArrays(GL_TRIANGLES, 72, 36);
+                }
+                continue;
             } else {
                 glm_scale(model, (vec3){0.5f, 0.5f, 0.5f});
                 if (physBoxes[i].toyType == 1)      glUniform3f(tintLoc, 1.5f, 0.2f, 0.2f);
@@ -1116,19 +1399,85 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
          }
      }
 
+        if (gameState == 3) {
+            for (float d = 0.5f; d <= 6.0f; d += 0.1f) {
+                int bx = (int)roundf(camPos[0] + camFront[0] * d);
+                int by = (int)roundf(camPos[1] + camFront[1] * d);
+                int bz = (int)roundf(camPos[2] + camFront[2] * d);
+                if (inBounds(bx, by, bz) && world[bx][by][bz] != 0) {
+                    mat4 model, mvp;
+                    glm_mat4_identity(model);
+                    glm_translate(model, (vec3){(float)bx, (float)by, (float)bz});
+                    glm_scale(model, (vec3){1.015f, 1.015f, 1.015f});
+                    glm_mat4_mulN((mat4 *[]){&proj, &view, &model}, 3, mvp);
+                    glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                    glUniform1i(shadowLoc, 0);
+                    glUniform3f(tintLoc, 2.2f, 2.1f, 1.4f);
+                    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+                    glLineWidth(2.0f);
+                    glDrawArrays(GL_TRIANGLES, 72, 36);
+                    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                    break;
+                }
+            }
+        }
         glDisable(GL_DEPTH_TEST);
         glUseProgram(uiShader);
         glBindVertexArray(crossVAO);
         glDrawArrays(GL_TRIANGLES, 0, 12);
         glEnable(GL_DEPTH_TEST);
 
-         if (nk_begin(ctx, "Sandbox Bar", nk_rect(160, 940, 1600, 65), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
-         nk_layout_row_dynamic(ctx, 40, 11);
+         if (gameState == 0) {
+            if (nk_begin(ctx, "LIMITED ENGINE - Beta 0.3", nk_rect(660, 260, 600, 420), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 45, 1); nk_label(ctx, "LIMITED ENGINE (Beta 0.3 - 128x64x128)", NK_TEXT_CENTERED);
+                nk_layout_row_dynamic(ctx, 60, 1);
+                if (nk_button_label(ctx, "Play / Create New World")) gameState = 1;
+                if (nk_button_label(ctx, "Load Saved World"))        gameState = 2;
+                if (nk_button_label(ctx, "Resume Current World"))    gameState = 3;
+                if (nk_button_label(ctx, "Quit Engine"))             glfwSetWindowShouldClose(window, 1);
+            }
+            nk_end(ctx);
+        } else if (gameState == 1) {
+            if (nk_begin(ctx, "Create New World", nk_rect(640, 220, 640, 480), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 30, 1); nk_label(ctx, "World Name:", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 38, 1); nk_edit_string(ctx, NK_EDIT_SIMPLE, newWorldName, &newWorldNameLen, sizeof(newWorldName)-1, nk_filter_default); newWorldName[newWorldNameLen] = 0;
+                nk_layout_row_dynamic(ctx, 30, 1); nk_label(ctx, "World Generator Type:", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 45, 2);
+                if (nk_button_label(ctx, newWorldType == 0 ? "[X] 8-Layer Flat" : "8-Layer Flat")) newWorldType = 0;
+                if (nk_button_label(ctx, newWorldType == 1 ? "[X] Hills + Trees & Grass" : "Hills + Trees & Grass")) newWorldType = 1;
+                nk_layout_row_dynamic(ctx, 30, 1); nk_label(ctx, "World Seed:", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 38, 1); nk_edit_string(ctx, NK_EDIT_SIMPLE, newWorldSeedStr, &newWorldSeedLen, sizeof(newWorldSeedStr)-1, nk_filter_decimal); newWorldSeedStr[newWorldSeedLen] = 0;
+                nk_layout_row_dynamic(ctx, 55, 2);
+                if (nk_button_label(ctx, "Generate & Play")) { generateWorld(newWorldType, (unsigned int)atoi(newWorldSeedStr)); gameState = 3; }
+                if (nk_button_label(ctx, "Back to Menu")) gameState = 0;
+            }
+            nk_end(ctx);
+        } else if (gameState == 2) {
+            if (nk_begin(ctx, "Load Saved World", nk_rect(660, 240, 600, 440), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                for (int slot = 1; slot <= 5; slot++) {
+                    char fn[32], lbl[64]; snprintf(fn, sizeof(fn), "save%d.dat", slot); snprintf(lbl, sizeof(lbl), "Load Slot %d (%s)", slot, fn);
+                    nk_layout_row_dynamic(ctx, 48, 1);
+                    if (nk_button_label(ctx, lbl)) { loadWorld(fn); worldMeshDirty = 1; gameState = 3; }
+                }
+                nk_layout_row_dynamic(ctx, 48, 1); if (nk_button_label(ctx, "Back to Menu")) gameState = 0;
+            }
+            nk_end(ctx);
+        } else {
+        if (nk_begin(ctx, "HotbarHUD", nk_rect(660, 15, 600, 42), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BORDER)) {
+            const char* bnames[12] = {"[1] Grass", "[1] Grass", "[2] Dirt", "[3] Stone", "[4] Switch (F)", "[5] Wire", "[6] Lamp", "[7] NOT Gate", "[8] Wood Log", "[9] TNT Block (F/Wire)", "[0] Tall Grass (Walk-Through)", "[Scroll] Tree Leaves"};
+            int idx = (selectedBlock >= 1 && selectedBlock <= 11) ? selectedBlock : 1;
+            nk_layout_row_dynamic(ctx, 25, 1);
+            nk_label(ctx, bnames[idx], NK_TEXT_CENTERED);
+        }
+        nk_end(ctx);
+        if (nk_begin(ctx, "Sandbox Bar", nk_rect(160, 940, 1600, 65), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
+         nk_layout_row_dynamic(ctx, 40, 12);
          if (nk_button_label(ctx, "+ Grass Cube")) spawnPhysicsBox(1, 5.0f);
          if (nk_button_label(ctx, "+ Stone Cube")) spawnPhysicsBox(3, 5.0f);
          if (nk_button_label(ctx, "TNT Crate"))    spawnPhysicsToy(3, 1, 7.0f);
          if (nk_button_label(ctx, "Bouncy Box"))   spawnPhysicsToy(3, 2, 7.0f);
          if (nk_button_label(ctx, "Zero-G Box"))   spawnPhysicsToy(3, 3, 5.0f);
+         if (nk_button_label(ctx, "+ Chicken"))    spawnPhysicsToy(3, 6, 4.0f);
          if (nk_button_label(ctx, "Cube Rain (10)")) {
              for (int i = 0; i < 10; i++) spawnPhysicsBox((i % 3) + 1, 3.0f + i);
          }
@@ -1170,7 +1519,7 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                      saveWorld(filename);
                  }
                  if (nk_button_label(ctx, "Load")) {
-                     if (exists) loadWorld(filename);
+                     if (exists) loadWorld(filename); worldMeshDirty = 1;
                  }
                  if (nk_button_label(ctx, "Delete")) {
                      if (exists && remove(filename) == 0) {
@@ -1228,6 +1577,7 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
             nk_end(ctx);
         }
 
+        }
         nk_glfw3_render(&glfw, NK_ANTI_ALIASING_ON, 512 * 1024, 128 * 1024);
         glEnable(GL_DEPTH_TEST);
 
