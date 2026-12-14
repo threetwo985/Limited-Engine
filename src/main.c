@@ -160,6 +160,58 @@ float vertices[] = {
     -0.5f,  0.5f, -0.5f,  0.06250f, 0.03125f
 };
 
+const char* realRTFragSrc =
+    "#version 330 core\n"
+    "out vec4 FragColor;\n"
+    "in vec2 TexCoord;\n"
+    "uniform vec3 camPos;\n"
+    "uniform mat4 invPV;\n"
+    "uniform vec4 edBoxPos[32];\n"
+    "uniform vec4 edBoxHalf[32];\n"
+    "uniform vec4 edBoxCol[32];\n"
+    "uniform int edBoxCount;\n"
+    "vec2 intersectBox(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax, out vec3 outN) {\n"
+    "   vec3 invD = 1.0 / rd;\n"
+    "   vec3 t0 = (bmin - ro) * invD, t1 = (bmax - ro) * invD;\n"
+    "   vec3 tmin = min(t0, t1), tmax = max(t0, t1);\n"
+    "   float tn = max(max(tmin.x, tmin.y), tmin.z), tf = min(min(tmax.x, tmax.y), tmax.z);\n"
+    "   if (tf < max(tn, 0.0)) return vec2(-1.0);\n"
+    "   outN = -sign(rd) * step(tmin.yzx, tmin.xyz) * step(tmin.zxy, tmin.xyz);\n"
+    "   return vec2(tn, tf);\n"
+    "}\n"
+    "float intersectSphere(vec3 ro, vec3 rd, vec3 ce, float ra, out vec3 outN) {\n"
+    "   vec3 oc = ro - ce; float b = dot(oc, rd), c = dot(oc, oc) - ra*ra, h = b*b - c;\n"
+    "   if (h < 0.0) return -1.0; float t = -b - sqrt(h); if (t < 0.0) return -1.0;\n"
+    "   outN = normalize((ro + rd*t) - ce); return t;\n"
+    "}\n"
+    "int traceScene(vec3 ro, vec3 rd, out float bestT, out vec3 bestN, out vec3 bestCol, out float refl) {\n"
+    "   bestT = 1e9; int hit = -1;\n"
+    "   for (int i = 0; i < edBoxCount; i++) {\n"
+    "       vec3 n; float t = (edBoxPos[i].w > 0.5) ? intersectSphere(ro, rd, edBoxPos[i].xyz, edBoxHalf[i].x, n) : intersectBox(ro, rd, edBoxPos[i].xyz - edBoxHalf[i].xyz, edBoxPos[i].xyz + edBoxHalf[i].xyz, n).x;\n"
+    "       if (t > 0.001 && t < bestT) { bestT = t; bestN = n; bestCol = edBoxCol[i].rgb; refl = edBoxCol[i].a; hit = i; }\n"
+    "   }\n"
+    "   return hit;\n"
+    "}\n"
+    "vec3 shadeRay(vec3 ro, vec3 rd) {\n"
+    "   vec3 sunDir = normalize(vec3(0.65, 0.72, 0.35));\n"
+    "   vec3 sky = mix(vec3(0.78, 0.54, 0.44), vec3(0.28, 0.48, 0.78), clamp(rd.y * 1.5 + 0.2, 0.0, 1.0));\n"
+    "   float t; vec3 n, col; float refl;\n"
+    "   if (traceScene(ro, rd, t, n, col, refl) < 0) return sky + pow(max(dot(rd, sunDir), 0.0), 64.0) * vec3(1.4, 1.1, 0.7);\n"
+    "   vec3 hitP = ro + rd * t + n * 0.004; float st; vec3 sn, scol; float srefl;\n"
+    "   float shadow = (traceScene(hitP, sunDir, st, sn, scol, srefl) >= 0) ? 0.22 : 1.0;\n"
+    "   vec3 direct = col * (max(dot(n, sunDir), 0.0) * shadow + 0.24);\n"
+    "   vec3 rrd = reflect(rd, n); float rt; vec3 rn, rcol; float rrefl;\n"
+    "   vec3 bounce = mix(vec3(0.78, 0.54, 0.44), vec3(0.28, 0.48, 0.78), clamp(rrd.y * 1.5 + 0.2, 0.0, 1.0));\n"
+    "   if (traceScene(hitP, rrd, rt, rn, rcol, rrefl) >= 0) bounce = rcol * (max(dot(rn, sunDir), 0.0) + 0.25);\n"
+    "   return mix(direct, bounce, refl);\n"
+    "}\n"
+    "void main() {\n"
+    "   vec2 ndc = TexCoord * 2.0 - 1.0;\n"
+    "   vec4 nearP = invPV * vec4(ndc, -1.0, 1.0); nearP /= nearP.w;\n"
+    "   vec4 farP  = invPV * vec4(ndc,  1.0, 1.0); farP  /= farP.w;\n"
+    "   FragColor = vec4(shadeRay(camPos, normalize(farP.xyz - nearP.xyz)), 1.0);\n"
+    "}\n";
+
 const char* vertexShaderSource = "#version 330 core\n"
     "layout (location = 0) in vec3 apos;\n"
     "layout (location = 1) in vec2 aTex;\n"
@@ -183,6 +235,7 @@ const char* fragmentShaderSource = "#version 330 core\n"
     "uniform sampler2D ourTexture;\n"
     "uniform int inShadow;\n"
     "uniform vec3 tintColor;\n"
+    "uniform int rtLevel;\n"
     "void main() {\n"
     "   vec2 pixelCoord = clamp(TexCoord * 512.0, floor(TexCoord * 32.0 - 0.001) * 16.0 + 0.1, (floor(TexCoord * 32.0 - 0.001) + 1.0) * 16.0 - 0.1);\n"
     "   vec4 texColor = texture(ourTexture, pixelCoord / 512.0);\n   if (texColor.a < 0.1) discard;\n   if (texColor.a < 0.1) discard;\n"
@@ -196,7 +249,9 @@ const char* fragmentShaderSource = "#version 330 core\n"
     "   }\n"
     "\n"
     "   float brightness = 0.45 + 0.55 * sunLight;\n"
-    "   vec3 lit = texColor.rgb * brightness * tintColor * VertColor * vec3(1.06, 0.98, 0.90);\n"
+    "   vec3 aoTerm = (rtLevel == 0) ? vec3(1.0) : ((rtLevel == 1) ? mix(vec3(1.0), VertColor, 0.65) : pow(VertColor, vec3(1.25)));\n"
+    "   vec3 sunBounce = (rtLevel == 2) ? texColor.rgb * vec3(0.14, 0.10, 0.05) * sunLight : vec3(0.0);\n"
+    "   vec3 lit = (texColor.rgb * brightness * tintColor * aoTerm + sunBounce) * vec3(1.06, 0.98, 0.90);\n"
     "   float fogFactor = clamp((gl_FragCoord.z / gl_FragCoord.w - 75.0) / 240.0, 0.0, 0.78);\n"
     "   vec3 fogColor = vec3(0.78, 0.54, 0.44);\n"
     "   FragColor = vec4(mix(lit, fogColor, fogFactor), texColor.a);\n"
@@ -301,8 +356,17 @@ int isBlockHidden(int x, int y, int z) {
            world[x][y][z+1] != 0 && world[x][y][z-1] != 0;
 }
 
+int softwareRT = 1; // 0 = OFF, 1 = LOW, 2 = HIGH
+int soundEnabled = 1;
+void playRetroSound(int type);
+int walkMode = 0;
+float playerVelY = 0.0f;
+int playerGrounded = 0;
+
 int isInShadow(int x, int y, int z) {
-    for (int step = 1; step < WORLD_Y; step++) {
+    if (softwareRT == 0) return 0;
+    int maxStep = (softwareRT == 2) ? 24 : 8;
+    for (int step = 1; step < maxStep; step++) {
         int checkX = x + (step / 2);
         int checkY = y + step;
         int checkZ = z;
@@ -319,6 +383,7 @@ unsigned char powered[WORLD_X][WORLD_Y][WORLD_Z] = {0};
 int selectedBlock = 1;
 
 void modifyBlock(int action) {
+    playRetroSound(4);
     vec3 rayPos;
     glm_vec3_copy(camPos, rayPos);
 
@@ -417,6 +482,7 @@ typedef struct {
     vec3 pos, rot, scale, color;
 } EditorObj;
 EditorObj edObjs[MAX_ED_OBJS] = {0};
+
 int edPlaying = 0;
 float swordSwingTimer = 0.0f;
 vec3 edSavedPos[MAX_ED_OBJS], edSavedRot[MAX_ED_OBJS];
@@ -898,6 +964,25 @@ void browseAndImportLua(void) {
     }
 }
 
+void playRetroSound(int type) {
+    if (!soundEnabled) return;
+    FILE* p = popen("aplay -q -f U8 -r 11025 -c 1 2>/dev/null &", "w");
+    if (!p) return;
+    int samples = (type == 3) ? 4500 : ((type == 2) ? 2200 : 1100);
+    unsigned char buf[4500];
+    for (int i = 0; i < samples; i++) {
+        float t = (float)i / 11025.0f;
+        float env = 1.0f - ((float)i / (float)samples);
+        float freq = (type == 0) ? (260.0f + t * 520.0f) : ((type == 1) ? (480.0f - t * 320.0f) : ((type == 2) ? (190.0f - t * 140.0f) : ((type == 3) ? (95.0f - t * 60.0f) : (620.0f - t * 200.0f))));
+        float wave = sinf(6.28318f * freq * t);
+        if (type == 2 || type == 3) wave += ((rand() % 200) - 100) * 0.008f;
+        int val = 128 + (int)(wave * 95.0f * env);
+        buf[i] = (unsigned char)(val < 0 ? 0 : (val > 255 ? 255 : val));
+    }
+    fwrite(buf, 1, samples, p);
+    pclose(p);
+}
+
 void tryGrabPhysicsBox(void) {
     float bestDist = 6.0f;
     grabbedBox = -1;
@@ -1363,6 +1448,21 @@ glEnable(GL_MULTISAMPLE);
     glBindVertexArray(0);
     glBindVertexArray(0);
 
+    unsigned int rtVS = glCreateShader(GL_VERTEX_SHADER);
+    const char* rtVSSrc = "#version 330 core\nlayout(location=0) in vec2 aP; out vec2 TexCoord; void main(){ TexCoord=aP*0.5+0.5; gl_Position=vec4(aP,0.0,1.0); }\n";
+    glShaderSource(rtVS, 1, &rtVSSrc, NULL); glCompileShader(rtVS);
+    unsigned int rtFS = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(rtFS, 1, &realRTFragSrc, NULL); glCompileShader(rtFS);
+    unsigned int realRTProg = glCreateProgram();
+    glAttachShader(realRTProg, rtVS); glAttachShader(realRTProg, rtFS); glLinkProgram(realRTProg);
+    float quadV[] = {-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1};
+    unsigned int rtQuadVAO, rtQuadVBO;
+    glGenVertexArrays(1, &rtQuadVAO); glGenBuffers(1, &rtQuadVBO);
+    glBindVertexArray(rtQuadVAO); glBindBuffer(GL_ARRAY_BUFFER, rtQuadVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quadV), quadV, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2*sizeof(float), (void*)0); glEnableVertexAttribArray(0);
+    glBindVertexArray(0);
+
     unsigned int shaderProgram = glCreateProgram();
     glAttachShader(shaderProgram, vertexShader);
     glAttachShader(shaderProgram, fragmentShader);
@@ -1489,6 +1589,7 @@ glEnableVertexAttribArray(1);
         if (gameState == 4 && edPlaying) {
             if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS && swordSwingTimer <= 0.0f) {
                 swordSwingTimer = 0.35f;
+                playRetroSound(1);
             }
             if (swordSwingTimer > 0.0f) swordSwingTimer -= deltaTime;
 
@@ -1537,12 +1638,22 @@ glEnableVertexAttribArray(1);
                 if (swordSwingTimer > 0.08f && glm_vec3_distance(swordTip, edObjs[i].pos) < 2.1f) {
                     vec3 kb = {camFront[0] * 14.0f, 7.5f, camFront[2] * 14.0f};
                     glm_vec3_copy(kb, edVel[i]);
+                    playRetroSound(2);
                 }
             }
         }
 
+        static int walkLatch = 0;
+        if ((gameState == 3 || gameState == 4) && !showCodeEditor) {
+            if (glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS) {
+                if (!walkLatch) { walkMode = !walkMode; playerVelY = 0.0f; walkLatch = 1; }
+            } else walkLatch = 0;
+        }
+        int activeWalk = (walkMode || (gameState == 4 && edPlaying));
+
         if ((gameState == 3 || gameState == 4) && !showCodeEditor) {
         float speed = 4.5f * deltaTime;
+        if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS) speed *= 3.0f;
         vec3 right, move;
 
         if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
@@ -1563,10 +1674,48 @@ glEnableVertexAttribArray(1);
             glm_vec3_scale(right, speed, move);
             glm_vec3_add(camPos, move, camPos);
         }
-        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
-            camPos[1] += speed;
-        if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
-            camPos[1] -= speed;
+        if (!activeWalk) {
+            if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) camPos[1] += speed;
+            if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) camPos[1] -= speed;
+        } else {
+            if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS && playerGrounded) {
+                playerVelY = 8.8f;
+                playerGrounded = 0;
+                playRetroSound(0);
+            }
+            playerVelY -= 22.0f * deltaTime;
+            camPos[1] += playerVelY * deltaTime;
+            playerGrounded = 0;
+            if (gameState == 3) {
+                int gx = (int)roundf(camPos[0]), gz = (int)roundf(camPos[2]);
+                for (int y = WORLD_Y - 1; y >= 0; y--) {
+                    if (inBounds(gx, y, gz) && world[gx][y][gz] != 0 && world[gx][y][gz] != 10) {
+                        float floorY = (float)y + 2.25f;
+                        if (camPos[1] <= floorY && camPos[1] >= floorY - 1.5f && playerVelY <= 0.0f) {
+                            camPos[1] = floorY;
+                            playerVelY = 0.0f;
+                            playerGrounded = 1;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (gameState == 4) {
+                for (int i = 0; i < MAX_ED_OBJS; i++) {
+                    if (!edObjs[i].active || i == edSelected) continue;
+                    float hx = edObjs[i].scale[0] * 0.55f, hz = edObjs[i].scale[2] * 0.55f;
+                    float topY = edObjs[i].pos[1] + edObjs[i].scale[1] * 0.5f + 1.75f;
+                    if (fabsf(camPos[0] - edObjs[i].pos[0]) <= hx && fabsf(camPos[2] - edObjs[i].pos[2]) <= hz) {
+                        if (camPos[1] <= topY && camPos[1] >= topY - 1.4f && playerVelY <= 0.0f) {
+                            camPos[1] = topY;
+                            playerVelY = 0.0f;
+                            playerGrounded = 1;
+                        }
+                    }
+                }
+                if (camPos[1] < -20.0f) { camPos[0] = 128.0f; camPos[1] = 14.0f; camPos[2] = 132.0f; playerVelY = 0.0f; }
+            }
+        }
 
         static int eWasPressed = 0;
         int ePressed = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
@@ -1665,6 +1814,7 @@ glEnableVertexAttribArray(1);
 
 int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
         int shadowLoc = glGetUniformLocation(shaderProgram, "inShadow");
+        int rtLoc = glGetUniformLocation(shaderProgram, "rtLevel");
            int tintLoc = glGetUniformLocation(shaderProgram, "tintColor");
 
         glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
@@ -1675,7 +1825,8 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
             glm_mat4_identity(model);
             glm_mat4_mulN((mat4 *[]){&proj, &view, &model}, 3, mvp);
             glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
-            glUniform1i(shadowLoc, 0);
+            glUniform1i(rtLoc, softwareRT);
+        glUniform1i(shadowLoc, 0);
             glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
             glBindVertexArray(worldVAO);
             glDrawArrays(GL_TRIANGLES, 0, worldVertexCount);
@@ -1860,7 +2011,63 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 }
             }
         }
-        if (gameState == 4) {
+        static int pickLatch = 0;
+        if (gameState == 4 && !edPlaying && !showCodeEditor && !showImportMenu) {
+            double mx, my; glfwGetCursorPos(window, &mx, &my);
+            int overUI = (mx < 265.0 || mx > 1570.0 || my < 55.0);
+            if (!overUI && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+                if (!pickLatch) {
+                    pickLatch = 1;
+                    float ndcX = (2.0f * (float)mx) / 1920.0f - 1.0f, ndcY = 1.0f - (2.0f * (float)my) / 1080.0f;
+                    mat4 invPV, pv; glm_mat4_mul(proj, view, pv); glm_mat4_inv(pv, invPV);
+                    vec4 nearP = {ndcX, ndcY, -1.0f, 1.0f}, farP = {ndcX, ndcY, 1.0f, 1.0f};
+                    glm_mat4_mulv(invPV, nearP, nearP); glm_vec4_scale(nearP, 1.0f / nearP[3], nearP);
+                    glm_mat4_mulv(invPV, farP, farP);   glm_vec4_scale(farP, 1.0f / farP[3], farP);
+                    vec3 rayDir = {farP[0]-nearP[0], farP[1]-nearP[1], farP[2]-nearP[2]}; glm_vec3_normalize(rayDir);
+                    float bestT = 1000.0f;
+                    for (int i = 0; i < MAX_ED_OBJS; i++) {
+                        if (!edObjs[i].active) continue;
+                        vec3 bmin = {edObjs[i].pos[0]-fabsf(edObjs[i].scale[0])*0.5f, edObjs[i].pos[1]-fabsf(edObjs[i].scale[1])*0.5f, edObjs[i].pos[2]-fabsf(edObjs[i].scale[2])*0.5f};
+                        vec3 bmax = {edObjs[i].pos[0]+fabsf(edObjs[i].scale[0])*0.5f, edObjs[i].pos[1]+fabsf(edObjs[i].scale[1])*0.5f, edObjs[i].pos[2]+fabsf(edObjs[i].scale[2])*0.5f};
+                        float tmin = 0.0f, tmax = 1000.0f;
+                        for (int a = 0; a < 3; a++) {
+                            float inv = 1.0f / (fabsf(rayDir[a]) < 1e-5f ? 1e-5f : rayDir[a]);
+                            float t0 = (bmin[a] - nearP[a]) * inv, t1 = (bmax[a] - nearP[a]) * inv;
+                            if (t0 > t1) { float tmp = t0; t0 = t1; t1 = tmp; }
+                            if (t0 > tmin) tmin = t0;
+                            if (t1 < tmax) tmax = t1;
+                        }
+                        if (tmax >= tmin && tmin < bestT) { bestT = tmin; edSelected = i; }
+                    }
+                }
+            } else pickLatch = 0;
+        }
+
+        if (gameState == 4 && softwareRT == 2) {
+            float rPos[32*4]={0}, rHalf[32*4]={0}, rCol[32*4]={0};
+            int rCnt = 0;
+            for (int k = 0; k < MAX_ED_OBJS && rCnt < 32; k++) {
+                if (!edObjs[k].active) continue;
+                rPos[rCnt*4+0]=edObjs[k].pos[0]; rPos[rCnt*4+1]=edObjs[k].pos[1]; rPos[rCnt*4+2]=edObjs[k].pos[2];
+                rPos[rCnt*4+3]=(edObjs[k].shape == 1) ? 1.0f : 0.0f;
+                rHalf[rCnt*4+0]=fabsf(edObjs[k].scale[0])*0.5f; rHalf[rCnt*4+1]=fabsf(edObjs[k].scale[1])*0.5f; rHalf[rCnt*4+2]=fabsf(edObjs[k].scale[2])*0.5f;
+                rCol[rCnt*4+0]=edObjs[k].color[0]*0.65f; rCol[rCnt*4+1]=edObjs[k].color[1]*0.65f; rCol[rCnt*4+2]=edObjs[k].color[2]*0.65f;
+                rCol[rCnt*4+3]=(edObjs[k].shape == 1 || edObjs[k].scale[0] > 6.0f) ? 0.38f : 0.15f;
+                rCnt++;
+            }
+            mat4 pv, invPV; glm_mat4_mul(proj, view, pv); glm_mat4_inv(pv, invPV);
+            glDisable(GL_DEPTH_TEST);
+            glUseProgram(realRTProg);
+            glUniform3fv(glGetUniformLocation(realRTProg, "camPos"), 1, camPos);
+            glUniformMatrix4fv(glGetUniformLocation(realRTProg, "invPV"), 1, GL_FALSE, (float*)invPV);
+            glUniform1i(glGetUniformLocation(realRTProg, "edBoxCount"), rCnt);
+            glUniform4fv(glGetUniformLocation(realRTProg, "edBoxPos"), rCnt, rPos);
+            glUniform4fv(glGetUniformLocation(realRTProg, "edBoxHalf"), rCnt, rHalf);
+            glUniform4fv(glGetUniformLocation(realRTProg, "edBoxCol"), rCnt, rCol);
+            glBindVertexArray(rtQuadVAO);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            glEnable(GL_DEPTH_TEST);
+        } else if (gameState == 4) {
             glBindVertexArray(VAO);
             glUniform1i(shadowLoc, 0);
             for (int i = 0; i < MAX_ED_OBJS; i++) {
@@ -1891,7 +2098,7 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
         glEnable(GL_DEPTH_TEST);
 
          if (gameState == 0) {
-            if (nk_begin(ctx, "LIMITED ENGINE - Beta 0.3", nk_rect(660, 230, 600, 490), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+            if (nk_begin(ctx, "LIMITED ENGINE - Beta 0.3", nk_rect(660, 200, 600, 560), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
                 nk_layout_row_dynamic(ctx, 45, 1); nk_label(ctx, "LIMITED ENGINE (Beta 0.3 - 256x96x256)", NK_TEXT_CENTERED);
                 nk_layout_row_dynamic(ctx, 60, 1);
                 if (nk_button_label(ctx, "Play / Create New World")) gameState = 1;
@@ -1907,6 +2114,7 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 }
                 if (nk_button_label(ctx, "Load Saved World"))        gameState = 2;
                 if (nk_button_label(ctx, "Resume Current World"))    gameState = 3;
+                if (nk_button_label(ctx, "Settings"))                gameState = 5;
                 if (nk_button_label(ctx, "Quit Engine"))             glfwSetWindowShouldClose(window, 1);
             }
             nk_end(ctx);
@@ -1933,6 +2141,25 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                     if (nk_button_label(ctx, lbl)) { loadWorld(fn); worldMeshDirty = 1; gameState = 3; }
                 }
                 nk_layout_row_dynamic(ctx, 48, 1); if (nk_button_label(ctx, "Back to Menu")) gameState = 0;
+            }
+            nk_end(ctx);
+        } else if (gameState == 5) {
+            if (nk_begin(ctx, "Engine Settings (Beta 0.4)", nk_rect(640, 220, 640, 440), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 32, 1);
+                nk_label(ctx, "Software Ray-Tracing (Shadows & Global Illumination):", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 48, 3);
+                if (nk_button_label(ctx, softwareRT == 0 ? "[X] OFF" : "OFF"))   { softwareRT = 0; worldMeshDirty = 1; }
+                if (nk_button_label(ctx, softwareRT == 1 ? "[X] LOW" : "LOW"))   { softwareRT = 1; worldMeshDirty = 1; }
+                if (nk_button_label(ctx, softwareRT == 2 ? "[X] HIGH" : "HIGH")) { softwareRT = 2; worldMeshDirty = 1; }
+
+                nk_layout_row_dynamic(ctx, 32, 1);
+                nk_label(ctx, "Procedural Sound Effects:", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 48, 2);
+                if (nk_button_label(ctx, soundEnabled == 1 ? "[X] Sound: ON" : "Sound: ON"))   soundEnabled = 1;
+                if (nk_button_label(ctx, soundEnabled == 0 ? "[X] Sound: OFF" : "Sound: OFF")) soundEnabled = 0;
+
+                nk_layout_row_dynamic(ctx, 52, 1);
+                if (nk_button_label(ctx, "Back to Main Menu")) gameState = 0;
             }
             nk_end(ctx);
         } else if (gameState == 4) {
