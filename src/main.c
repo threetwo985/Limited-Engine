@@ -783,6 +783,108 @@ void exportLuaFile(const char* fname) {
     snprintf(codeStatus, sizeof(codeStatus), "Exported scene to %s!", fname);
 }
 
+unsigned int customObjVAO = 0, customObjVBO = 0;
+int customObjVertCount = 0;
+
+void loadBlenderOBJCompressed(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) { snprintf(codeStatus, sizeof(codeStatus), "Failed to open .obj: %s", path); return; }
+
+    static float rawV[65536][3];
+    static int rawF[65536][3];
+    int vCnt = 0, fCnt = 0;
+    char line[512];
+
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
+            if (vCnt < 65536 && sscanf(line + 2, "%f %f %f", &rawV[vCnt][0], &rawV[vCnt][1], &rawV[vCnt][2]) == 3) {
+                vCnt++;
+            }
+        } else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t')) {
+            int idx[16], n = 0;
+            char* tok = strtok(line + 2, " \t\r\n");
+            while (tok && n < 16) {
+                int vi = atoi(tok);
+                if (vi < 0) vi = vCnt + vi; else vi = vi - 1;
+                if (vi >= 0 && vi < vCnt) idx[n++] = vi;
+                tok = strtok(NULL, " \t\r\n");
+            }
+            for (int t = 1; t + 1 < n && fCnt < 65536; t++) {
+                rawF[fCnt][0] = idx[0];
+                rawF[fCnt][1] = idx[t];
+                rawF[fCnt][2] = idx[t + 1];
+                fCnt++;
+            }
+        }
+    }
+    fclose(f);
+    if (vCnt == 0 || fCnt == 0) { snprintf(codeStatus, sizeof(codeStatus), "Empty/invalid .obj mesh!"); return; }
+
+    // Auto-center & normalize scale to 1.0 unit
+    float minX = 1e9f, minY = 1e9f, minZ = 1e9f, maxX = -1e9f, maxY = -1e9f, maxZ = -1e9f;
+    for (int i = 0; i < vCnt; i++) {
+        if (rawV[i][0] < minX) minX = rawV[i][0]; if (rawV[i][0] > maxX) maxX = rawV[i][0];
+        if (rawV[i][1] < minY) minY = rawV[i][1]; if (rawV[i][1] > maxY) maxY = rawV[i][1];
+        if (rawV[i][2] < minZ) minZ = rawV[i][2]; if (rawV[i][2] > maxZ) maxZ = rawV[i][2];
+    }
+    float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f, cz = (minZ + maxZ) * 0.5f;
+    float span = maxX - minX;
+    if (maxY - minY > span) span = maxY - minY;
+    if (maxZ - minZ > span) span = maxZ - minZ;
+    if (span < 0.0001f) span = 1.0f;
+
+    // Compress any mesh down to <= 256 triangles (768 vertices = 15 KB VRAM!)
+    int outTris = (fCnt > 256) ? 256 : fCnt;
+    float step = (float)fCnt / (float)outTris;
+    float gpuBuf[256 * 3 * 5];
+    int outFloats = 0;
+    float uvs[3][2] = {{0.0625f, 0.0f}, {0.09375f, 0.0f}, {0.09375f, 0.03125f}};
+
+    for (int t = 0; t < outTris; t++) {
+        int fi = (int)(t * step);
+        if (fi >= fCnt) fi = fCnt - 1;
+        for (int k = 0; k < 3; k++) {
+            int vi = rawF[fi][k];
+            gpuBuf[outFloats++] = (rawV[vi][0] - cx) / span;
+            gpuBuf[outFloats++] = (rawV[vi][1] - cy) / span;
+            gpuBuf[outFloats++] = (rawV[vi][2] - cz) / span;
+            gpuBuf[outFloats++] = uvs[k][0];
+            gpuBuf[outFloats++] = uvs[k][1];
+        }
+    }
+
+    if (customObjVAO == 0) {
+        glGenVertexArrays(1, &customObjVAO);
+        glGenBuffers(1, &customObjVBO);
+    }
+    glBindVertexArray(customObjVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, customObjVBO);
+    glBufferData(GL_ARRAY_BUFFER, outFloats * sizeof(float), gpuBuf, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0); glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float))); glEnableVertexAttribArray(1);
+    glBindVertexArray(0);
+
+    customObjVertCount = outTris * 3;
+    int idx = addEditorObj("Blender256", 2);
+    if (idx != -1) {
+        edObjs[idx].color[0] = 1.4f; edObjs[idx].color[1] = 1.4f; edObjs[idx].color[2] = 1.5f;
+    }
+    snprintf(codeStatus, sizeof(codeStatus), "Imported Blender .obj: %d tris -> compressed to %d tris (15KB VRAM)!", fCnt, outTris);
+}
+
+void browseAndImportOBJ(void) {
+    FILE* pipe = popen("zenity --file-selection --title='Select Blender .obj Model (256-Tri Compressor)' --file-filter='*.obj' 2>/dev/null", "r");
+    if (pipe) {
+        char path[512] = {0};
+        if (fgets(path, sizeof(path), pipe) != NULL) {
+            size_t l = strlen(path);
+            while (l > 0 && (path[l-1] == '\n' || path[l-1] == '\r')) path[--l] = '\0';
+            if (l > 0) loadBlenderOBJCompressed(path);
+        }
+        pclose(pipe);
+    }
+}
+
 void browseAndImportLua(void) {
     FILE* pipe = popen("zenity --file-selection --title='Select a .lua Script to Import' --file-filter='*.lua' 2>/dev/null", "r");
     if (pipe) {
@@ -1774,7 +1876,12 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 float hi = (i == edSelected) ? 1.35f : 1.0f;
                 glUniform3f(tintLoc, edObjs[i].color[0]*hi, edObjs[i].color[1]*hi, edObjs[i].color[2]*hi);
                 if (edObjs[i].shape == 0) glDrawArrays(GL_TRIANGLES, 72, 36);
-                else glDrawArrays(GL_TRIANGLES, sphereStartVert, sphereVertCount);
+                else if (edObjs[i].shape == 1) glDrawArrays(GL_TRIANGLES, sphereStartVert, sphereVertCount);
+                else if (edObjs[i].shape == 2 && customObjVAO != 0) {
+                    glBindVertexArray(customObjVAO);
+                    glDrawArrays(GL_TRIANGLES, 0, customObjVertCount);
+                    glBindVertexArray(VAO);
+                }
             }
         }
         glDisable(GL_DEPTH_TEST);
@@ -1864,8 +1971,7 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 if (nk_button_label(ctx, "Delete") && edSelected >= 0) { edObjs[edSelected].active = 0; edSelected = -1; }
                 if (nk_button_label(ctx, showCodeEditor ? "Hide Code" : "</> Code")) showCodeEditor = !showCodeEditor;
                 if (nk_button_label(ctx, showImportMenu ? "Close Import" : "Import")) showImportMenu = !showImportMenu;
-                if (nk_button_label(ctx, showImportMenu ? "Close Import" : "Import")) showImportMenu = !showImportMenu;
-                if (nk_button_label(ctx, "Main Menu")) gameState = 0;
+                if (nk_button_label(ctx, "Main Menu")) { edPlaying = 0; gameState = 0; }
             }
             nk_end(ctx);
 
@@ -1988,8 +2094,12 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
         }
         if (gameState == 4 && showImportMenu) {
             if (nk_begin(ctx, "Import / Export Game (.lua)", nk_rect(600, 200, 720, 480), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
-                nk_layout_row_dynamic(ctx, 38, 1);
-                if (nk_button_label(ctx, "Browse Computer for .lua File...")) {
+                nk_layout_row_dynamic(ctx, 38, 2);
+                if (nk_button_label(ctx, "Import Blender .obj (256-Tri)...")) {
+                    browseAndImportOBJ();
+                    showImportMenu = 0;
+                }
+                if (nk_button_label(ctx, "Browse .lua Script...")) {
                     browseAndImportLua();
                     showImportMenu = 0;
                 }
