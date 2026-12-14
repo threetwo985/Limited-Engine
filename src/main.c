@@ -767,6 +767,35 @@ void importLuaFile(const char* fname) {
     snprintf(codeStatus, sizeof(codeStatus), "Imported & ran %s (%zu bytes)!", fname, n);
 }
 
+void exportLuaFile(const char* fname) {
+    FILE* f = fopen(fname, "wb");
+    if (!f) { snprintf(codeStatus, sizeof(codeStatus), "Failed to save %s", fname); return; }
+    fprintf(f, "-- Exported from Limited Engine Game Editor\n");
+    for (int i = 0; i < MAX_ED_OBJS; i++) {
+        if (!edObjs[i].active) continue;
+        fprintf(f, "add_obj(%d)\nmove_obj(%.2f, %.2f, %.2f)\nrot_obj(%.2f, %.2f, %.2f)\nscale_obj(%.2f, %.2f, %.2f)\ncolor_obj(%.2f, %.2f, %.2f)\n\n",
+                edObjs[i].shape, edObjs[i].pos[0], edObjs[i].pos[1], edObjs[i].pos[2],
+                edObjs[i].rot[0], edObjs[i].rot[1], edObjs[i].rot[2],
+                edObjs[i].scale[0], edObjs[i].scale[1], edObjs[i].scale[2],
+                edObjs[i].color[0], edObjs[i].color[1], edObjs[i].color[2]);
+    }
+    fclose(f);
+    snprintf(codeStatus, sizeof(codeStatus), "Exported scene to %s!", fname);
+}
+
+void browseAndImportLua(void) {
+    FILE* pipe = popen("zenity --file-selection --title='Select a .lua Script to Import' --file-filter='*.lua' 2>/dev/null", "r");
+    if (pipe) {
+        char path[512] = {0};
+        if (fgets(path, sizeof(path), pipe) != NULL) {
+            size_t l = strlen(path);
+            while (l > 0 && (path[l-1] == '\n' || path[l-1] == '\r')) path[--l] = '\0';
+            if (l > 0) importLuaFile(path);
+        }
+        pclose(pipe);
+    }
+}
+
 void tryGrabPhysicsBox(void) {
     float bestDist = 6.0f;
     grabbedBox = -1;
@@ -1958,74 +1987,52 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
 
         }
         if (gameState == 4 && showImportMenu) {
-            if (nk_begin(ctx, "Import .lua Game Script", nk_rect(640, 220, 640, 460), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
-                nk_layout_row_dynamic(ctx, 28, 1);
-                nk_label(ctx, "Click any .lua file in ~/MyEngine or type filename:", NK_TEXT_LEFT);
-
-                DIR* d = opendir(".");
-                if (d) {
-                    struct dirent* dir;
-                    while ((dir = readdir(d)) != NULL) {
-                        size_t len = strlen(dir->d_name);
-                        if (len > 4 && strcmp(dir->d_name + len - 4, ".lua") == 0) {
-                            nk_layout_row_dynamic(ctx, 34, 1);
-                            if (nk_button_label(ctx, dir->d_name)) {
-                                strncpy(importFileName, dir->d_name, sizeof(importFileName) - 1);
-                                importNameLen = (int)strlen(importFileName);
-                                importLuaFile(importFileName);
-                                showImportMenu = 0;
-                            }
-                        }
-                    }
-                    closedir(d);
-                }
-
-                nk_layout_row_dynamic(ctx, 34, 2);
-                nk_edit_string(ctx, NK_EDIT_SIMPLE, importFileName, &importNameLen, sizeof(importFileName) - 1, nk_filter_default);
-                importFileName[importNameLen] = '\0';
-                if (nk_button_label(ctx, "Import & Run File")) {
-                    importLuaFile(importFileName);
+            if (nk_begin(ctx, "Import / Export Game (.lua)", nk_rect(600, 200, 720, 480), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 38, 1);
+                if (nk_button_label(ctx, "Browse Computer for .lua File...")) {
+                    browseAndImportLua();
                     showImportMenu = 0;
                 }
 
-                nk_layout_row_dynamic(ctx, 32, 1);
-                if (nk_button_label(ctx, "Close")) showImportMenu = 0;
-            }
-            nk_end(ctx);
-        }
+                nk_layout_row_dynamic(ctx, 26, 1);
+                nk_label(ctx, "Or Import Built-In Starter Game Template (No File Needed!):", NK_TEXT_LEFT);
 
-        if (gameState == 4 && showImportMenu) {
-            if (nk_begin(ctx, "Import .lua Game Script", nk_rect(640, 220, 640, 460), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
-                nk_layout_row_dynamic(ctx, 28, 1);
-                nk_label(ctx, "Click any .lua file in ~/MyEngine or type filename:", NK_TEXT_LEFT);
-
-                DIR* d = opendir(".");
-                if (d) {
-                    struct dirent* dir;
-                    while ((dir = readdir(d)) != NULL) {
-                        size_t len = strlen(dir->d_name);
-                        if (len > 4 && strcmp(dir->d_name + len - 4, ".lua") == 0) {
-                            nk_layout_row_dynamic(ctx, 34, 1);
-                            if (nk_button_label(ctx, dir->d_name)) {
-                                strncpy(importFileName, dir->d_name, sizeof(importFileName) - 1);
-                                importNameLen = (int)strlen(importFileName);
-                                importLuaFile(importFileName);
-                                showImportMenu = 0;
-                            }
-                        }
-                    }
-                    closedir(d);
+                nk_layout_row_dynamic(ctx, 36, 3);
+                if (nk_button_label(ctx, "Half Sword Arena")) {
+                    const char* tpl = "add_obj(0); move_obj(128,10,128); scale_obj(16,0.4,16); color_obj(0.32,0.34,0.38)\n"
+                                      "add_obj(0); move_obj(124,11.4,124); scale_obj(0.9,2.2,0.7); color_obj(1.4,0.25,0.25)\n"
+                                      "add_obj(1); move_obj(124,12.9,124); scale_obj(0.8,0.8,0.8); color_obj(1.1,1.1,1.2)\n"
+                                      "add_obj(0); move_obj(132,11.4,124); scale_obj(0.9,2.2,0.7); color_obj(0.45,0.20,0.65)\n"
+                                      "add_obj(1); move_obj(132,12.9,124); scale_obj(0.8,0.8,0.8); color_obj(0.9,0.9,1.0)\n"
+                                      "add_obj(0); move_obj(128.6,11.6,132.5); rot_obj(-25,0,-15); scale_obj(0.12,2.4,0.25); color_obj(1.7,1.75,1.9)\n";
+                    strncpy(codeBuffer, tpl, sizeof(codeBuffer)-1); codeLen = (int)strlen(codeBuffer);
+                    runSandboxCode(codeBuffer); showImportMenu = 0;
+                }
+                if (nk_button_label(ctx, "Parkour Obby")) {
+                    const char* tpl = "for i=1,8 do add_obj(0); move_obj(128, 10+i*0.8, 130-i*2.5); scale_obj(2.2,0.4,1.6); color_obj(0.2, 0.75+i*0.1, 1.3) end\n";
+                    strncpy(codeBuffer, tpl, sizeof(codeBuffer)-1); codeLen = (int)strlen(codeBuffer);
+                    runSandboxCode(codeBuffer); showImportMenu = 0;
+                }
+                if (nk_button_label(ctx, "Bowling Pins")) {
+                    const char* tpl = "add_obj(0); move_obj(128,10,124); scale_obj(4,0.3,18); color_obj(0.75,0.52,0.28)\n"
+                                      "for r=1,3 do for c=1,r do add_obj(0); move_obj(126.5+(c-r*0.5)*1.1, 11.1, 118-r*1.1); scale_obj(0.45,1.6,0.45); color_obj(1.6,1.6,1.6) end end\n"
+                                      "add_obj(1); move_obj(128,10.7,131); scale_obj(0.9,0.9,0.9); color_obj(0.05,0.35,1.6)\n";
+                    strncpy(codeBuffer, tpl, sizeof(codeBuffer)-1); codeLen = (int)strlen(codeBuffer);
+                    runSandboxCode(codeBuffer); showImportMenu = 0;
                 }
 
-                nk_layout_row_dynamic(ctx, 34, 2);
+                nk_layout_row_dynamic(ctx, 26, 1);
+                nk_label(ctx, "Export Current Editor Scene to .lua File:", NK_TEXT_LEFT);
+
+                nk_layout_row_dynamic(ctx, 36, 2);
                 nk_edit_string(ctx, NK_EDIT_SIMPLE, importFileName, &importNameLen, sizeof(importFileName) - 1, nk_filter_default);
                 importFileName[importNameLen] = '\0';
-                if (nk_button_label(ctx, "Import & Run File")) {
-                    importLuaFile(importFileName);
+                if (nk_button_label(ctx, "Export / Save .lua")) {
+                    exportLuaFile(importFileName);
                     showImportMenu = 0;
                 }
 
-                nk_layout_row_dynamic(ctx, 32, 1);
+                nk_layout_row_dynamic(ctx, 34, 1);
                 if (nk_button_label(ctx, "Close")) showImportMenu = 0;
             }
             nk_end(ctx);
