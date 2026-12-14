@@ -170,46 +170,63 @@ const char* realRTFragSrc =
     "uniform vec4 edBoxHalf[32];\n"
     "uniform vec4 edBoxCol[32];\n"
     "uniform int edBoxCount;\n"
-    "vec2 intersectBox(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax, out vec3 outN) {\n"
+    "vec3 hitN;\n"
+    "float hitBox(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax) {\n"
     "   vec3 invD = 1.0 / rd;\n"
-    "   vec3 t0 = (bmin - ro) * invD, t1 = (bmax - ro) * invD;\n"
-    "   vec3 tmin = min(t0, t1), tmax = max(t0, t1);\n"
-    "   float tn = max(max(tmin.x, tmin.y), tmin.z), tf = min(min(tmax.x, tmax.y), tmax.z);\n"
-    "   if (tf < max(tn, 0.0)) return vec2(-1.0);\n"
-    "   outN = -sign(rd) * step(tmin.yzx, tmin.xyz) * step(tmin.zxy, tmin.xyz);\n"
-    "   return vec2(tn, tf);\n"
+    "   vec3 t0 = (bmin - ro) * invD;\n"
+    "   vec3 t1 = (bmax - ro) * invD;\n"
+    "   vec3 tmin = min(t0, t1);\n"
+    "   vec3 tmax = max(t0, t1);\n"
+    "   float tn = max(max(tmin.x, tmin.y), tmin.z);\n"
+    "   float tf = min(min(tmax.x, tmax.y), tmax.z);\n"
+    "   if (tf < max(tn, 0.0)) return -1.0;\n"
+    "   hitN = -sign(rd) * step(tmin.yzx, tmin.xyz) * step(tmin.zxy, tmin.xyz);\n"
+    "   return tn;\n"
     "}\n"
-    "float intersectSphere(vec3 ro, vec3 rd, vec3 ce, float ra, out vec3 outN) {\n"
-    "   vec3 oc = ro - ce; float b = dot(oc, rd), c = dot(oc, oc) - ra*ra, h = b*b - c;\n"
-    "   if (h < 0.0) return -1.0; float t = -b - sqrt(h); if (t < 0.0) return -1.0;\n"
-    "   outN = normalize((ro + rd*t) - ce); return t;\n"
-    "}\n"
-    "int traceScene(vec3 ro, vec3 rd, out float bestT, out vec3 bestN, out vec3 bestCol, out float refl) {\n"
-    "   bestT = 1e9; int hit = -1;\n"
-    "   for (int i = 0; i < edBoxCount; i++) {\n"
-    "       vec3 n; float t = (edBoxPos[i].w > 0.5) ? intersectSphere(ro, rd, edBoxPos[i].xyz, edBoxHalf[i].x, n) : intersectBox(ro, rd, edBoxPos[i].xyz - edBoxHalf[i].xyz, edBoxPos[i].xyz + edBoxHalf[i].xyz, n).x;\n"
-    "       if (t > 0.001 && t < bestT) { bestT = t; bestN = n; bestCol = edBoxCol[i].rgb; refl = edBoxCol[i].a; hit = i; }\n"
-    "   }\n"
-    "   return hit;\n"
-    "}\n"
-    "vec3 shadeRay(vec3 ro, vec3 rd) {\n"
-    "   vec3 sunDir = normalize(vec3(0.65, 0.72, 0.35));\n"
-    "   vec3 sky = mix(vec3(0.78, 0.54, 0.44), vec3(0.28, 0.48, 0.78), clamp(rd.y * 1.5 + 0.2, 0.0, 1.0));\n"
-    "   float t; vec3 n, col; float refl;\n"
-    "   if (traceScene(ro, rd, t, n, col, refl) < 0) return sky + pow(max(dot(rd, sunDir), 0.0), 64.0) * vec3(1.4, 1.1, 0.7);\n"
-    "   vec3 hitP = ro + rd * t + n * 0.004; float st; vec3 sn, scol; float srefl;\n"
-    "   float shadow = (traceScene(hitP, sunDir, st, sn, scol, srefl) >= 0) ? 0.22 : 1.0;\n"
-    "   vec3 direct = col * (max(dot(n, sunDir), 0.0) * shadow + 0.24);\n"
-    "   vec3 rrd = reflect(rd, n); float rt; vec3 rn, rcol; float rrefl;\n"
-    "   vec3 bounce = mix(vec3(0.78, 0.54, 0.44), vec3(0.28, 0.48, 0.78), clamp(rrd.y * 1.5 + 0.2, 0.0, 1.0));\n"
-    "   if (traceScene(hitP, rrd, rt, rn, rcol, rrefl) >= 0) bounce = rcol * (max(dot(rn, sunDir), 0.0) + 0.25);\n"
-    "   return mix(direct, bounce, refl);\n"
+    "float hitSphere(vec3 ro, vec3 rd, vec3 ce, float ra) {\n"
+    "   vec3 oc = ro - ce;\n"
+    "   float b = dot(oc, rd);\n"
+    "   float c = dot(oc, oc) - ra * ra;\n"
+    "   float h = b * b - c;\n"
+    "   if (h < 0.0) return -1.0;\n"
+    "   float t = -b - sqrt(h);\n"
+    "   if (t < 0.0) return -1.0;\n"
+    "   hitN = normalize((ro + rd * t) - ce);\n"
+    "   return t;\n"
     "}\n"
     "void main() {\n"
     "   vec2 ndc = TexCoord * 2.0 - 1.0;\n"
     "   vec4 nearP = invPV * vec4(ndc, -1.0, 1.0); nearP /= nearP.w;\n"
     "   vec4 farP  = invPV * vec4(ndc,  1.0, 1.0); farP  /= farP.w;\n"
-    "   FragColor = vec4(shadeRay(camPos, normalize(farP.xyz - nearP.xyz)), 1.0);\n"
+    "   vec3 ro = camPos;\n"
+    "   vec3 rd = normalize(farP.xyz - nearP.xyz);\n"
+    "   vec3 sunDir = normalize(vec3(0.65, 0.72, 0.35));\n"
+    "   vec3 sky = mix(vec3(0.78, 0.54, 0.44), vec3(0.28, 0.48, 0.78), clamp(rd.y * 1.5 + 0.2, 0.0, 1.0));\n"
+    "   float bestT = 1e9; int hitIdx = -1; vec3 bestN = vec3(0.0, 1.0, 0.0);\n"
+    "   for (int i = 0; i < edBoxCount; i++) {\n"
+    "       float t = (edBoxPos[i].w > 0.5) ? hitSphere(ro, rd, edBoxPos[i].xyz, edBoxHalf[i].x) : hitBox(ro, rd, edBoxPos[i].xyz - edBoxHalf[i].xyz, edBoxPos[i].xyz + edBoxHalf[i].xyz);\n"
+    "       if (t > 0.001 && t < bestT) { bestT = t; hitIdx = i; bestN = hitN; }\n"
+    "   }\n"
+    "   if (hitIdx < 0) {\n"
+    "       FragColor = vec4(sky + pow(max(dot(rd, sunDir), 0.0), 64.0) * vec3(1.4, 1.1, 0.7), 1.0);\n"
+    "       return;\n"
+    "   }\n"
+    "   vec3 p = ro + rd * bestT + bestN * 0.005;\n"
+    "   float shadow = 1.0;\n"
+    "   for (int i = 0; i < edBoxCount; i++) {\n"
+    "       float st = (edBoxPos[i].w > 0.5) ? hitSphere(p, sunDir, edBoxPos[i].xyz, edBoxHalf[i].x) : hitBox(p, sunDir, edBoxPos[i].xyz - edBoxHalf[i].xyz, edBoxPos[i].xyz + edBoxHalf[i].xyz);\n"
+    "       if (st > 0.001) { shadow = 0.22; break; }\n"
+    "   }\n"
+    "   vec3 direct = edBoxCol[hitIdx].rgb * (max(dot(bestN, sunDir), 0.0) * shadow + 0.24);\n"
+    "   vec3 rrd = reflect(rd, bestN);\n"
+    "   float rBestT = 1e9; int rHit = -1; vec3 rBestN = vec3(0.0, 1.0, 0.0);\n"
+    "   for (int i = 0; i < edBoxCount; i++) {\n"
+    "       float rt = (edBoxPos[i].w > 0.5) ? hitSphere(p, rrd, edBoxPos[i].xyz, edBoxHalf[i].x) : hitBox(p, rrd, edBoxPos[i].xyz - edBoxHalf[i].xyz, edBoxPos[i].xyz + edBoxHalf[i].xyz);\n"
+    "       if (rt > 0.001 && rt < rBestT) { rBestT = rt; rHit = i; rBestN = hitN; }\n"
+    "   }\n"
+    "   vec3 bounce = mix(vec3(0.78, 0.54, 0.44), vec3(0.28, 0.48, 0.78), clamp(rrd.y * 1.5 + 0.2, 0.0, 1.0));\n"
+    "   if (rHit >= 0) bounce = edBoxCol[rHit].rgb * (max(dot(rBestN, sunDir), 0.0) + 0.25);\n"
+    "   FragColor = vec4(mix(direct, bounce, edBoxCol[hitIdx].a), 1.0);\n"
     "}\n";
 
 const char* vertexShaderSource = "#version 330 core\n"
@@ -254,7 +271,9 @@ const char* fragmentShaderSource = "#version 330 core\n"
     "   vec3 lit = (texColor.rgb * brightness * tintColor * aoTerm + sunBounce) * vec3(1.06, 0.98, 0.90);\n"
     "   float fogFactor = clamp((gl_FragCoord.z / gl_FragCoord.w - 75.0) / 240.0, 0.0, 0.78);\n"
     "   vec3 fogColor = vec3(0.78, 0.54, 0.44);\n"
-    "   FragColor = vec4(mix(lit, fogColor, fogFactor), texColor.a);\n"
+    "   float alpha = (VertColor.b > 1.45 && VertColor.r < 0.7) ? 0.36 : texColor.a;\n"
+    "   if (alpha < 0.9 && alpha > 0.1) lit = mix(lit, vec3(0.65, 0.92, 1.0), 0.45);\n"
+    "   FragColor = vec4(mix(lit, fogColor, fogFactor), alpha);\n"
     "}\0";
 
 void setTileColor(unsigned char* atlas, int tileX, int tileY, unsigned char r, unsigned char g, unsigned char b) {
@@ -338,7 +357,7 @@ char newWorldSeedStr[32] = "1337";
 int newWorldSeedLen = 4;
 unsigned int worldVAO = 0, worldVBO = 0;
 int worldVertexCount = 0;
-#define MAX_BATCH_VERTS 6500000
+#define MAX_BATCH_VERTS 262144
 float* batchVerts = NULL;
 
 int inBounds(int x, int y, int z) {
@@ -380,6 +399,18 @@ int isInShadow(int x, int y, int z) {
 unsigned char switchOn[WORLD_X][WORLD_Y][WORLD_Z] = {0};
 unsigned char powered[WORLD_X][WORLD_Y][WORLD_Z] = {0};
 
+#define CHUNK_SIZE 16
+#define CHUNKS_X (WORLD_X / CHUNK_SIZE)
+#define CHUNKS_Z (WORLD_Z / CHUNK_SIZE)
+unsigned int chunkVAO[CHUNKS_X][CHUNKS_Z] = {0};
+unsigned int chunkVBO[CHUNKS_X][CHUNKS_Z] = {0};
+int chunkVertCount[CHUNKS_X][CHUNKS_Z] = {0};
+int chunkDirty[CHUNKS_X][CHUNKS_Z] = {0};
+int chunksInitialized = 0;
+static float chunkScratch[262144 * 8];
+
+void spawnPhysicsBox(int type, float throwSpeed);
+void spawnPhysicsToy(int blockType, int toyType, float throwSpeed);
 int selectedBlock = 1;
 
 void modifyBlock(int action) {
@@ -402,10 +433,10 @@ void modifyBlock(int action) {
 
         if (inBounds(bx, by, bz) && world[bx][by][bz] != 0) {
             if (action == 0) {
-                world[bx][by][bz] = 0; worldMeshDirty = 1;
+                world[bx][by][bz] = 0; int cx = bx/16, cz = bz/16; chunkDirty[cx][cz] = 1; if (cx>0 && bx%16==0) chunkDirty[cx-1][cz]=1; if (cx<15 && bx%16==15) chunkDirty[cx+1][cz]=1; if (cz>0 && bz%16==0) chunkDirty[cx][cz-1]=1; if (cz<15 && bz%16==15) chunkDirty[cx][cz+1]=1;
             } else if (action == 1 && inBounds(prevX, prevY, prevZ)) {
                 if (world[prevX][prevY][prevZ] == 0 || world[prevX][prevY][prevZ] == 10) { if (prevY + 2 > maxWorldY) maxWorldY = prevY + 2;
-                    world[prevX][prevY][prevZ] = selectedBlock; worldMeshDirty = 1; }
+                    world[prevX][prevY][prevZ] = selectedBlock; int cx = prevX/16, cz = prevZ/16; chunkDirty[cx][cz] = 1; if (cx>0 && prevX%16==0) chunkDirty[cx-1][cz]=1; if (cx<15 && prevX%16==15) chunkDirty[cx+1][cz]=1; if (cz>0 && prevZ%16==0) chunkDirty[cx][cz-1]=1; if (cz<15 && prevZ%16==15) chunkDirty[cx][cz+1]=1; }
             }
             return;
         }
@@ -419,10 +450,10 @@ void modifyBlock(int action) {
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
     if (yoffset > 0) {
         selectedBlock--;
-        if (selectedBlock < 1) selectedBlock = 11;
+        if (selectedBlock < 1) selectedBlock = 13;
     } else if (yoffset < 0) {
         selectedBlock++;
-        if (selectedBlock > 11) selectedBlock = 1;
+        if (selectedBlock > 13) selectedBlock = 1;
     }
 
     if (selectedBlock == 1) printf("Selected: [1] Grass Block\n");
@@ -534,6 +565,33 @@ void runEditorAudit(void) {
         }
     }
     snprintf(p, rem, "Active: %d | Issues: %d | RAM: 8 KB", act, bad);
+}
+
+int showInventory = 0, activeSlot = 0;
+int hotbar[10] = {1, 2, 3, 13, 12, 4, 5, 6, 9, 101};
+
+const char* getItemLabel(int id) {
+    switch (id) {
+        case 1: return "Grass"; case 2: return "Dirt"; case 3: return "Stone";
+        case 4: return "Switch"; case 5: return "Wire"; case 6: return "Lamp";
+        case 7: return "NOT Gate"; case 8: return "Wood"; case 9: return "TNT";
+        case 10: return "TallGrass"; case 11: return "Leaves"; case 12: return "GlassTube";
+        case 13: return "Concrete"; case 101: return "Ball"; case 102: return "GrassBox";
+        case 103: return "StoneBox"; case 104: return "TNTCrate"; case 105: return "BounceBox";
+        case 106: return "Chicken"; default: return "Empty";
+    }
+}
+
+void equipOrUseSlot(int slot) {
+    activeSlot = slot;
+    int id = hotbar[slot];
+    if (id >= 1 && id <= 13) selectedBlock = id;
+    else if (id == 101) spawnPhysicsToy(3, 7, 12.0f);
+    else if (id == 102) spawnPhysicsBox(1, 5.0f);
+    else if (id == 103) spawnPhysicsBox(3, 5.0f);
+    else if (id == 104) spawnPhysicsToy(3, 1, 7.0f);
+    else if (id == 105) spawnPhysicsToy(3, 2, 7.0f);
+    else if (id == 106) spawnPhysicsToy(3, 6, 4.0f);
 }
 
 int showSaveMenu = 0;
@@ -1057,7 +1115,7 @@ void updatePhysics(float dt) {
         int gx = (int)roundf(physBoxes[i].pos[0]);
         int gy = (int)roundf(physBoxes[i].pos[1]);
         int gz = (int)roundf(physBoxes[i].pos[2]);
-        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10)) {
+        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10 && !(world[gx][gy][gz] == 12 && physBoxes[i].toyType == 7))) {
             if (physBoxes[i].toyType == 1 && i != grabbedBox && fabsf(physBoxes[i].vel[0]) > 8.5f) {
                 detonateTNT(i);
                 continue;
@@ -1066,11 +1124,20 @@ void updatePhysics(float dt) {
             physBoxes[i].vel[0] *= (i == grabbedBox) ? 0.0f : bounce;
         }
 
+        {
+            int tx = (int)roundf(physBoxes[i].pos[0]), ty = (int)roundf(physBoxes[i].pos[1]), tz = (int)roundf(physBoxes[i].pos[2]);
+            if (physBoxes[i].toyType == 7 && inBounds(tx, ty, tz) && world[tx][ty][tz] == 12) {
+                physBoxes[i].vel[0] += ((float)tx - physBoxes[i].pos[0]) * 16.0f * dt;
+                physBoxes[i].vel[2] += ((float)tz - physBoxes[i].pos[2]) * 16.0f * dt;
+                physBoxes[i].vel[0] *= 0.94f;
+                physBoxes[i].vel[2] *= 0.94f;
+            }
+        }
         physBoxes[i].pos[1] += physBoxes[i].vel[1] * dt;
         gx = (int)roundf(physBoxes[i].pos[0]);
         gy = (int)roundf(physBoxes[i].pos[1] - 0.25f);
         gz = (int)roundf(physBoxes[i].pos[2]);
-        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10)) {
+        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10 && !(world[gx][gy][gz] == 12 && physBoxes[i].toyType == 7))) {
             if (physBoxes[i].toyType == 1 && i != grabbedBox && fabsf(physBoxes[i].vel[1]) > 8.5f) {
                 detonateTNT(i);
                 continue;
@@ -1096,7 +1163,7 @@ void updatePhysics(float dt) {
         gx = (int)roundf(physBoxes[i].pos[0]);
         gy = (int)roundf(physBoxes[i].pos[1]);
         gz = (int)roundf(physBoxes[i].pos[2]);
-        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10)) {
+        if (inBounds(gx, gy, gz) && (world[gx][gy][gz] != 0 && world[gx][gy][gz] != 10 && !(world[gx][gy][gz] == 12 && physBoxes[i].toyType == 7))) {
             if (physBoxes[i].toyType == 1 && i != grabbedBox && fabsf(physBoxes[i].vel[2]) > 8.5f) {
                 detonateTNT(i);
                 continue;
@@ -1298,9 +1365,24 @@ void generateWorld(int mode, unsigned int seed) {
 }
 void resetWorld(void) { generateWorld(newWorldType, (unsigned int)atoi(newWorldSeedStr)); }
 
-void rebuildWorldMesh(void) {
-    if (!batchVerts) batchVerts = (float*)malloc(MAX_BATCH_VERTS * 8 * sizeof(float));
+
+void rebuildSingleChunk(int cx, int cz) {
+    if (!chunksInitialized) {
+        for (int i = 0; i < CHUNKS_X; i++)
+            for (int j = 0; j < CHUNKS_Z; j++) {
+                glGenVertexArrays(1, &chunkVAO[i][j]);
+                glGenBuffers(1, &chunkVBO[i][j]);
+                glBindVertexArray(chunkVAO[i][j]);
+                glBindBuffer(GL_ARRAY_BUFFER, chunkVBO[i][j]);
+                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0); glEnableVertexAttribArray(0);
+                glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(3 * sizeof(float))); glEnableVertexAttribArray(1);
+                glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(5 * sizeof(float))); glEnableVertexAttribArray(2);
+            }
+        chunksInitialized = 1;
+    }
     int vCount = 0;
+    int x0 = cx * CHUNK_SIZE, x1 = x0 + CHUNK_SIZE;
+    int z0 = cz * CHUNK_SIZE, z1 = z0 + CHUNK_SIZE;
     static const float fp[6][6][3] = {
         {{-0.5f,-0.5f,-0.5f},{ 0.5f,-0.5f,-0.5f},{ 0.5f, 0.5f,-0.5f},{ 0.5f, 0.5f,-0.5f},{-0.5f, 0.5f,-0.5f},{-0.5f,-0.5f,-0.5f}},
         {{-0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{-0.5f, 0.5f, 0.5f},{-0.5f,-0.5f, 0.5f}},
@@ -1312,9 +1394,9 @@ void rebuildWorldMesh(void) {
     static const int fd[6][3] = {{0,0,-1},{0,0,1},{-1,0,0},{1,0,0},{0,-1,0},{0,1,0}};
     static const float fuv[6][2] = {{0,1},{1,1},{1,0},{1,0},{0,0},{0,1}};
 
-    for (int x = 0; x < WORLD_X; x++) {
+    for (int x = x0; x < x1; x++) {
         for (int y = 0; y < WORLD_Y; y++) {
-            for (int z = 0; z < WORLD_Z; z++) {
+            for (int z = z0; z < z1; z++) {
                 int type = world[x][y][z];
                 if (type == 0) continue;
                 float r = 1.0f, g = 1.0f, b = 1.0f;
@@ -1325,11 +1407,13 @@ void rebuildWorldMesh(void) {
                 else if (type == 8) { r = 0.85f; g = 0.55f; b = 0.28f; }
                 else if (type == 9) { r = 1.0f; g = 1.0f; b = 1.0f; }
                 else if (type == 10){ r = 1.0f; g = 1.0f; b = 1.0f; }
+                else if (type == 12){ r = 1.0f; g = 1.0f; b = 1.0f; }
+                else if (type == 13){ r = 1.0f; g = 1.0f; b = 1.0f; }
                 float sh = isInShadow(x, y, z) ? 0.55f : 1.0f;
                 r *= sh; g *= sh; b *= sh;
 
                 if (type == 10) {
-                    if (vCount + 12 >= MAX_BATCH_VERTS) goto done_mesh;
+                    if (vCount + 12 >= 262144) goto done_mesh;
                     float u0 = 10 * 0.03125f, u1 = u0 + 0.03125f, v0 = 0.0f, v1 = 0.03125f;
                     float cr[12][5] = {
                         {-0.35f,-0.5f,-0.35f,u0,v1},{ 0.35f,-0.5f, 0.35f,u1,v1},{ 0.35f, 0.35f, 0.35f,u1,v0},
@@ -1339,37 +1423,39 @@ void rebuildWorldMesh(void) {
                     };
                     for (int k = 0; k < 12; k++) {
                         int idx = vCount * 8;
-                        batchVerts[idx]=x+cr[k][0]; batchVerts[idx+1]=y+cr[k][1]; batchVerts[idx+2]=z+cr[k][2];
-                        batchVerts[idx+3]=cr[k][3]; batchVerts[idx+4]=cr[k][4];
-                        batchVerts[idx+5]=r; batchVerts[idx+6]=g; batchVerts[idx+7]=b;
+                        chunkScratch[idx]=x+cr[k][0]; chunkScratch[idx+1]=y+cr[k][1]; chunkScratch[idx+2]=z+cr[k][2];
+                        chunkScratch[idx+3]=cr[k][3]; chunkScratch[idx+4]=cr[k][4];
+                        chunkScratch[idx+5]=r; chunkScratch[idx+6]=g; chunkScratch[idx+7]=b;
                         vCount++;
                     }
                     continue;
                 }
                 for (int f = 0; f < 6; f++) {
                     int nx = x + fd[f][0], ny = y + fd[f][1], nz = z + fd[f][2];
-                    if (inBounds(nx, ny, nz) && (world[nx][ny][nz] != 0 && world[nx][ny][nz] != 10 && world[nx][ny][nz] != 11)) continue;
-                    if (vCount + 6 >= MAX_BATCH_VERTS) goto done_mesh;
+                    if (inBounds(nx, ny, nz) && (world[nx][ny][nz] != 0 && world[nx][ny][nz] != 10 && world[nx][ny][nz] != 11 && world[nx][ny][nz] != 12)) continue;
+                    if (vCount + 6 >= 262144) goto done_mesh;
                     int tile = 2;
                     if (type == 1) tile = (f == 5) ? 0 : ((f == 4) ? 1 : 3);
                     else if (type == 9) tile = (f == 4 || f == 5) ? 12 : 9;
                     else if (type == 9) tile = (f == 4 || f == 5) ? 12 : 9;
                     else if (type == 2 || type == 8) tile = 1;
                     else if (type == 11) tile = 11;
+                    else if (type == 12) tile = 13;
+                    else if (type == 13) tile = 14;
                     float u0 = tile * 0.03125f, u1 = u0 + 0.03125f;
                     int occ = 0;
                     for (int ox = -1; ox <= 1; ox++)
                         for (int oz = -1; oz <= 1; oz++)
-                            if ((ox || oz) && inBounds(nx+ox, ny, nz+oz) && world[nx+ox][ny][nz+oz] != 0 && world[nx+ox][ny][nz+oz] != 10 && world[nx+ox][ny][nz+oz] != 11) occ++;
+                            if ((ox || oz) && inBounds(nx+ox, ny, nz+oz) && world[nx+ox][ny][nz+oz] != 0 && world[nx+ox][ny][nz+oz] != 10 && world[nx+ox][ny][nz+oz] != 11 && world[nx+ox][ny][nz+oz] != 12) occ++;
                     float ao = 1.0f - (occ * 0.045f);
                     for (int k = 0; k < 6; k++) {
                         int idx = vCount * 8;
-                        batchVerts[idx]   = x + fp[f][k][0];
-                        batchVerts[idx+1] = y + fp[f][k][1];
-                        batchVerts[idx+2] = z + fp[f][k][2];
-                        batchVerts[idx+3] = fuv[k][0] ? u1 : u0;
-                        batchVerts[idx+4] = fuv[k][1] ? 0.03125f : 0.0f;
-                        batchVerts[idx+5] = r * ao; batchVerts[idx+6] = g * ao; batchVerts[idx+7] = b * ao;
+                        chunkScratch[idx]   = x + fp[f][k][0];
+                        chunkScratch[idx+1] = y + fp[f][k][1];
+                        chunkScratch[idx+2] = z + fp[f][k][2];
+                        chunkScratch[idx+3] = fuv[k][0] ? u1 : u0;
+                        chunkScratch[idx+4] = fuv[k][1] ? 0.03125f : 0.0f;
+                        chunkScratch[idx+5] = r * ao; chunkScratch[idx+6] = g * ao; chunkScratch[idx+7] = b * ao;
                         vCount++;
                     }
                 }
@@ -1377,10 +1463,17 @@ void rebuildWorldMesh(void) {
         }
     }
 done_mesh:
-    worldVertexCount = vCount;
-    glBindVertexArray(worldVAO);
-    glBindBuffer(GL_ARRAY_BUFFER, worldVBO);
-    glBufferData(GL_ARRAY_BUFFER, worldVertexCount * 8 * sizeof(float), batchVerts, GL_DYNAMIC_DRAW);
+    chunkVertCount[cx][cz] = vCount;
+    glBindVertexArray(chunkVAO[cx][cz]);
+    glBindBuffer(GL_ARRAY_BUFFER, chunkVBO[cx][cz]);
+    glBufferData(GL_ARRAY_BUFFER, vCount * 8 * sizeof(float), chunkScratch, GL_DYNAMIC_DRAW);
+    chunkDirty[cx][cz] = 0;
+}
+
+void rebuildWorldMesh(void) {
+    for (int cx = 0; cx < CHUNKS_X; cx++)
+        for (int cz = 0; cz < CHUNKS_Z; cz++)
+            rebuildSingleChunk(cx, cz);
     worldMeshDirty = 0;
 }
 
@@ -1413,6 +1506,8 @@ int main(void) {
     }
 glEnable(GL_DEPTH_TEST);
 glEnable(GL_MULTISAMPLE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     struct nk_glfw glfw = {0};
     struct nk_context *ctx = nk_glfw3_init(&glfw, window, NK_GLFW3_INSTALL_CALLBACKS);
@@ -1455,6 +1550,9 @@ glEnable(GL_MULTISAMPLE);
     glShaderSource(rtFS, 1, &realRTFragSrc, NULL); glCompileShader(rtFS);
     unsigned int realRTProg = glCreateProgram();
     glAttachShader(realRTProg, rtVS); glAttachShader(realRTProg, rtFS); glLinkProgram(realRTProg);
+    { int ok = 0; char log[512]; glGetShaderiv(rtFS, GL_COMPILE_STATUS, &ok);
+      if (!ok) { glGetShaderInfoLog(rtFS, 512, NULL, log); printf("RT SHADER ERROR: %s\n", log); }
+      else printf("RX 5600 XT Per-Pixel Ray Tracer Shader Compiled OK!\n"); }
     float quadV[] = {-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1};
     unsigned int rtQuadVAO, rtQuadVBO;
     glGenVertexArrays(1, &rtQuadVAO); glGenBuffers(1, &rtQuadVBO);
@@ -1656,23 +1754,27 @@ glEnableVertexAttribArray(1);
         if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS) speed *= 3.0f;
         vec3 right, move;
 
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
-            glm_vec3_scale(camFront, speed, move);
-            glm_vec3_add(camPos, move, camPos);
-        }
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
-            glm_vec3_scale(camFront, speed, move);
-           glm_vec3_sub(camPos, move, camPos);
-        }
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
-            glm_vec3_crossn(camFront, camUp, right);
-            glm_vec3_scale(right, speed, move);
-            glm_vec3_sub(camPos, move, camPos);
-        }
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
-            glm_vec3_crossn(camFront, camUp, right);
-            glm_vec3_scale(right, speed, move);
-            glm_vec3_add(camPos, move, camPos);
+        vec3 wish = {0.0f, 0.0f, 0.0f};
+        vec3 fwdFlat = {camFront[0], activeWalk ? 0.0f : camFront[1], camFront[2]};
+        if (glm_vec3_norm(fwdFlat) > 0.001f) glm_vec3_normalize(fwdFlat);
+        glm_vec3_crossn(fwdFlat, camUp, right);
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) glm_vec3_add(wish, fwdFlat, wish);
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) glm_vec3_sub(wish, fwdFlat, wish);
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) glm_vec3_add(wish, right, wish);
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) glm_vec3_sub(wish, right, wish);
+        if (glm_vec3_norm(wish) > 0.001f) {
+            glm_vec3_normalize(wish);
+            glm_vec3_scale(wish, speed, move);
+            if (!activeWalk || gameState != 3) {
+                glm_vec3_add(camPos, move, camPos);
+            } else {
+                int fy = (int)roundf(camPos[1] - 1.3f), ey = (int)roundf(camPos[1] - 0.2f);
+                float nx = camPos[0] + move[0], nz = camPos[2] + move[2];
+                int ix = (int)roundf(nx), cz = (int)roundf(camPos[2]);
+                if (!inBounds(ix, fy, cz) || ((world[ix][fy][cz] == 0 || world[ix][fy][cz] == 10 || world[ix][fy][cz] == 12) && (!inBounds(ix, ey, cz) || world[ix][ey][cz] == 0 || world[ix][ey][cz] == 10 || world[ix][ey][cz] == 12))) camPos[0] = nx;
+                int cx = (int)roundf(camPos[0]), iz = (int)roundf(nz);
+                if (!inBounds(cx, fy, iz) || ((world[cx][fy][iz] == 0 || world[cx][fy][iz] == 10 || world[cx][fy][iz] == 12) && (!inBounds(cx, ey, iz) || world[cx][ey][iz] == 0 || world[cx][ey][iz] == 10 || world[cx][ey][iz] == 12))) camPos[2] = nz;
+            }
         }
         if (!activeWalk) {
             if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) camPos[1] += speed;
@@ -1688,10 +1790,11 @@ glEnableVertexAttribArray(1);
             playerGrounded = 0;
             if (gameState == 3) {
                 int gx = (int)roundf(camPos[0]), gz = (int)roundf(camPos[2]);
-                for (int y = WORLD_Y - 1; y >= 0; y--) {
+                int startY = (int)floorf(camPos[1] - 0.8f); if (startY >= WORLD_Y) startY = WORLD_Y - 1;
+                for (int y = startY; y >= 0; y--) {
                     if (inBounds(gx, y, gz) && world[gx][y][gz] != 0 && world[gx][y][gz] != 10) {
                         float floorY = (float)y + 2.25f;
-                        if (camPos[1] <= floorY && camPos[1] >= floorY - 1.5f && playerVelY <= 0.0f) {
+                        if (camPos[1] <= floorY && playerVelY <= 0.0f) {
                             camPos[1] = floorY;
                             playerVelY = 0.0f;
                             playerGrounded = 1;
@@ -1720,7 +1823,8 @@ glEnableVertexAttribArray(1);
         static int eWasPressed = 0;
         int ePressed = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
         if (ePressed && !eWasPressed) {
-            modifyBlock(1);
+            if (hotbar[activeSlot] > 100) equipOrUseSlot(activeSlot);
+            else modifyBlock(1);
         }
         eWasPressed = ePressed;
 
@@ -1768,7 +1872,11 @@ glEnableVertexAttribArray(1);
         if (glfwGetKey(window, GLFW_KEY_8) == GLFW_PRESS) selectedBlock = 8;
         if (glfwGetKey(window, GLFW_KEY_9) == GLFW_PRESS) selectedBlock = 9;
         if (glfwGetKey(window, GLFW_KEY_0) == GLFW_PRESS) selectedBlock = 10;
-        if (glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS) gameState = 0;
+        static int invLatch = 0;
+        if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS && !showCodeEditor) {
+            if (!invLatch) { showInventory = !showInventory; invLatch = 1; }
+        } else invLatch = 0;
+        if (glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS && !showCodeEditor) gameState = 0;
 
         static int fWasPressed = 0;
         int fPressed = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
@@ -1828,8 +1936,15 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
             glUniform1i(rtLoc, softwareRT);
         glUniform1i(shadowLoc, 0);
             glUniform3f(tintLoc, 1.0f, 1.0f, 1.0f);
-            glBindVertexArray(worldVAO);
-            glDrawArrays(GL_TRIANGLES, 0, worldVertexCount);
+            for (int cx = 0; cx < CHUNKS_X; cx++) {
+                for (int cz = 0; cz < CHUNKS_Z; cz++) {
+                    if (chunkDirty[cx][cz]) rebuildSingleChunk(cx, cz);
+                    if (chunkVertCount[cx][cz] > 0) {
+                        glBindVertexArray(chunkVAO[cx][cz]);
+                        glDrawArrays(GL_TRIANGLES, 0, chunkVertCount[cx][cz]);
+                    }
+                }
+            }
             glBindVertexArray(VAO);
         }
          for (int i = 0; i < MAX_PHYS_BOXES; i++) {
@@ -2240,47 +2355,45 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
             }
             nk_end(ctx);
         } else {
-        if (nk_begin(ctx, "HotbarHUD", nk_rect(660, 15, 600, 42), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BORDER)) {
-            const char* bnames[12] = {"[1] Grass", "[1] Grass", "[2] Dirt", "[3] Stone", "[4] Switch (F)", "[5] Wire", "[6] Lamp", "[7] NOT Gate", "[8] Wood Log", "[9] TNT Block (F/Wire)", "[0] Tall Grass (Walk-Through)", "[Scroll] Tree Leaves"};
-            int idx = (selectedBlock >= 1 && selectedBlock <= 11) ? selectedBlock : 1;
-            nk_layout_row_dynamic(ctx, 25, 1);
-            nk_label(ctx, bnames[idx], NK_TEXT_CENTERED);
+        if (nk_begin(ctx, "Hotbar10", nk_rect(180, 970, 1560, 62), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
+            nk_layout_row_dynamic(ctx, 42, 13);
+            for (int sl = 0; sl < 10; sl++) {
+                char slLbl[32];
+                snprintf(slLbl, sizeof(slLbl), "%s%d:%s", (sl == activeSlot) ? "[" : "", (sl + 1) % 10, getItemLabel(hotbar[sl]));
+                if (nk_button_label(ctx, slLbl)) equipOrUseSlot(sl);
+            }
+            if (nk_button_label(ctx, showInventory ? "Close Inv" : "Inv (I)")) showInventory = !showInventory;
+            if (nk_button_label(ctx, showCodeEditor ? "Close Code" : "</> Code")) showCodeEditor = !showCodeEditor;
+            if (nk_button_label(ctx, "Menu")) gameState = 0;
         }
         nk_end(ctx);
-        if (nk_begin(ctx, "Sandbox Bar", nk_rect(160, 940, 1600, 65), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
-         nk_layout_row_dynamic(ctx, 40, 13);
-         if (nk_button_label(ctx, "+ Grass Cube")) spawnPhysicsBox(1, 5.0f);
-         if (nk_button_label(ctx, "+ Stone Cube")) spawnPhysicsBox(3, 5.0f);
-         if (nk_button_label(ctx, "TNT Crate"))    spawnPhysicsToy(3, 1, 7.0f);
-         if (nk_button_label(ctx, "Bouncy Box"))   spawnPhysicsToy(3, 2, 7.0f);
-         if (nk_button_label(ctx, "Zero-G Box"))   spawnPhysicsToy(3, 3, 5.0f);
-         if (nk_button_label(ctx, "+ Chicken"))    spawnPhysicsToy(3, 6, 4.0f);
-         if (nk_button_label(ctx, "+ Ball"))       spawnPhysicsToy(3, 7, 15.0f);
-         if (nk_button_label(ctx, "+100 Mix")) {
-             for (int i = 0; i < 100; i++) {
-                 int bType = ((i % 10) == 8) ? 11 : ((i % 10) + 1);
-                 int tType = (i % 7 == 0) ? 2 : ((i % 11 == 0) ? 3 : 0);
-                 spawnPhysicsToy(bType, tType, 4.0f + (i % 16) * 0.8f);
-             }
-         }
-         if (nk_button_label(ctx, worldGravity == 0.0f ? "Gravity: OFF" : "Gravity: ON")) {
-             worldGravity = (worldGravity == 0.0f) ? -18.0f : 0.0f; for (int k = 0; k < MAX_PHYS_BOXES; k++) { physBoxes[k].sleeping = 0; physBoxes[k].sleepTimer = 0.0f; }
-         }
-         if (nk_button_label(ctx, "Clear Cubes")) {
-             for (int i = 0; i < MAX_PHYS_BOXES; i++) physBoxes[i].active = 0;
-             grabbedBox = -1;
-         }
-         if (nk_button_label(ctx, "Reset World")) {
-             resetWorld();
-         }
-         if (nk_button_label(ctx, showSaveMenu ? "Close Loads" : "Loads")) {
-             showSaveMenu = !showSaveMenu;
-         }
-         if (nk_button_label(ctx, showCodeEditor ? "Close Code" : "</> Code")) {
-             showCodeEditor = !showCodeEditor;
-         }
-     }
-     nk_end(ctx);
+
+        if (showInventory) {
+            if (nk_begin(ctx, "Inventory (Blocks, Balls & Physics Boxes)", nk_rect(460, 220, 1000, 560), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 28, 1);
+                nk_labelf(ctx, NK_TEXT_LEFT, "Active Hotbar Slot [%d]: %s — Click any item below to equip:", (activeSlot + 1) % 10, getItemLabel(hotbar[activeSlot]));
+                nk_layout_row_dynamic(ctx, 26, 1); nk_label(ctx, "Blocks (1 - 13):", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 44, 5);
+                int allBlocks[13] = {1, 2, 3, 13, 12, 4, 5, 6, 7, 8, 9, 10, 11};
+                for (int b = 0; b < 13; b++) {
+                    if (nk_button_label(ctx, getItemLabel(allBlocks[b]))) { hotbar[activeSlot] = allBlocks[b]; selectedBlock = allBlocks[b]; }
+                }
+                nk_layout_row_dynamic(ctx, 26, 1); nk_label(ctx, "Balls, Physics Boxes & Creatures:", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 44, 6);
+                int allToys[6] = {101, 102, 103, 104, 105, 106};
+                for (int t = 0; t < 6; t++) {
+                    if (nk_button_label(ctx, getItemLabel(allToys[t]))) { hotbar[activeSlot] = allToys[t]; equipOrUseSlot(activeSlot); }
+                }
+                nk_layout_row_dynamic(ctx, 26, 1); nk_label(ctx, "World & Physics Controls:", NK_TEXT_LEFT);
+                nk_layout_row_dynamic(ctx, 42, 5);
+                if (nk_button_label(ctx, "+100 Mix")) { for (int i = 0; i < 100; i++) spawnPhysicsToy(((i % 10) + 1), (i % 7 == 0) ? 2 : 0, 4.0f + (i % 16) * 0.8f); }
+                if (nk_button_label(ctx, worldGravity == 0.0f ? "Gravity: OFF" : "Gravity: ON")) { worldGravity = (worldGravity == 0.0f) ? -18.0f : 0.0f; for (int k = 0; k < MAX_PHYS_BOXES; k++) { physBoxes[k].sleeping = 0; physBoxes[k].sleepTimer = 0.0f; } }
+                if (nk_button_label(ctx, "Clear Boxes")) { for (int i = 0; i < MAX_PHYS_BOXES; i++) physBoxes[i].active = 0; grabbedBox = -1; }
+                if (nk_button_label(ctx, showSaveMenu ? "Close Saves" : "Saves / Loads")) showSaveMenu = !showSaveMenu;
+                if (nk_button_label(ctx, "Reset World")) resetWorld();
+            }
+            nk_end(ctx);
+        }
 
   if (showSaveMenu) {
          if (nk_begin(ctx, "World Saves & Loads", nk_rect(40, 40, 420, 320),
