@@ -1,0 +1,7 @@
+-- Half Sword Arena (Imported from halfsword.lua!)
+add_obj(0); move_obj(128, 10, 128); scale_obj(16, 0.4, 16); color_obj(0.32, 0.34, 0.38)
+add_obj(0); move_obj(124, 11.4, 124); scale_obj(0.9, 2.2, 0.7); color_obj(1.4, 0.25, 0.25)
+add_obj(1); move_obj(124, 12.9, 124); scale_obj(0.8, 0.8, 0.8); color_obj(1.1, 1.1, 1.2)
+add_obj(0); move_obj(132, 11.4, 124); scale_obj(0.9, 2.2, 0.7); color_obj(0.45, 0.20, 0.65)
+add_obj(1); move_obj(132, 12.9, 124); scale_obj(0.8, 0.8, 0.8); color_obj(0.9, 0.9, 1.0)
+add_obj(0); move_obj(128.6, 11.6, 132.5); rot_obj(-25, 0, -15); scale_obj(0.12, 2.4, 0.25); color_obj(1.7, 1.75, 1.9)

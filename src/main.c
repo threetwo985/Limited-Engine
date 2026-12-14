@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
+#include <dirent.h>
+#include <dirent.h>
 
 
 #define NK_INCLUDE_FIXED_TYPES
@@ -407,6 +409,67 @@ void loadWorld(const char* filename) {
     }
 }
 
+#define MAX_ED_OBJS 128
+typedef struct {
+    int active;
+    char name[32];
+    int shape;
+    vec3 pos, rot, scale, color;
+} EditorObj;
+EditorObj edObjs[MAX_ED_OBJS] = {0};
+int edPlaying = 0;
+float swordSwingTimer = 0.0f;
+vec3 edSavedPos[MAX_ED_OBJS], edSavedRot[MAX_ED_OBJS];
+vec3 edVel[MAX_ED_OBJS] = {0};
+int edSelected = -1, edMode = 0;
+char edAudit[1024] = "Click 'Run Audit' to scan objects.";
+
+int addEditorObj(const char* label, int shape) {
+    for (int i = 0; i < MAX_ED_OBJS; i++) {
+        if (!edObjs[i].active) {
+            memset(&edObjs[i], 0, sizeof(EditorObj));
+            edObjs[i].active = 1;
+            snprintf(edObjs[i].name, sizeof(edObjs[i].name), "%s_%d", label, i + 1);
+            edObjs[i].shape = shape;
+            edObjs[i].pos[0] = 128.0f + (i % 5) * 1.5f;
+            edObjs[i].pos[1] = 12.0f;
+            edObjs[i].pos[2] = 128.0f;
+            edObjs[i].scale[0] = edObjs[i].scale[1] = edObjs[i].scale[2] = 1.0f;
+            edObjs[i].color[0] = 0.25f; edObjs[i].color[1] = 0.70f; edObjs[i].color[2] = 1.0f;
+            edSelected = i;
+            return i;
+        }
+    }
+    return -1;
+}
+
+void runEditorAudit(void) {
+    int act = 0, bad = 0;
+    char* p = edAudit; int rem = sizeof(edAudit);
+    int w = snprintf(p, rem, "=== EDITOR INSPECTOR ===\n"); p += w; rem -= w;
+    for (int i = 0; i < MAX_ED_OBJS; i++) {
+        if (!edObjs[i].active) continue;
+        act++;
+        if (isnan(edObjs[i].pos[0]) || isinf(edObjs[i].pos[0]) || isnan(edObjs[i].scale[0])) {
+            w = snprintf(p, rem, "[BROKEN] %s: Invalid NaN/Inf\n", edObjs[i].name);
+            if (w > 0 && w < rem) { p += w; rem -= w; } bad++;
+        }
+        if (fabsf(edObjs[i].scale[0]) < 0.001f || fabsf(edObjs[i].scale[1]) < 0.001f || fabsf(edObjs[i].scale[2]) < 0.001f) {
+            w = snprintf(p, rem, "[USELESS] %s: Zero scale\n", edObjs[i].name);
+            if (w > 0 && w < rem) { p += w; rem -= w; } bad++;
+        }
+        for (int j = i + 1; j < MAX_ED_OBJS; j++) {
+            if (edObjs[j].active && edObjs[i].shape == edObjs[j].shape &&
+                glm_vec3_distance(edObjs[i].pos, edObjs[j].pos) < 0.01f &&
+                glm_vec3_distance(edObjs[i].scale, edObjs[j].scale) < 0.01f) {
+                w = snprintf(p, rem, "[USELESS] %s overlaps %s\n", edObjs[j].name, edObjs[i].name);
+                if (w > 0 && w < rem) { p += w; rem -= w; } bad++;
+            }
+        }
+    }
+    snprintf(p, rem, "Active: %d | Issues: %d | RAM: 8 KB", act, bad);
+}
+
 int showSaveMenu = 0;
 
 #define MAX_PHYS_BOXES 10000
@@ -529,6 +592,44 @@ char codeBuffer[2048] = "-- Real Lua 5.4 Scripting!\nfor i = 1, 10 do\n  spawn_t
 int codeLen = 78;
 char codeStatus[128] = "Lua 5.4 Ready! Try: spawn_toy, set_block, set_gravity, explode, clear, reset";
 
+static int l_move_obj(lua_State* L) {
+    if (edSelected >= 0 && edObjs[edSelected].active) {
+        edObjs[edSelected].pos[0] = (float)luaL_optnumber(L, 1, edObjs[edSelected].pos[0]);
+        edObjs[edSelected].pos[1] = (float)luaL_optnumber(L, 2, edObjs[edSelected].pos[1]);
+        edObjs[edSelected].pos[2] = (float)luaL_optnumber(L, 3, edObjs[edSelected].pos[2]);
+    }
+    return 0;
+}
+static int l_rot_obj(lua_State* L) {
+    if (edSelected >= 0 && edObjs[edSelected].active) {
+        edObjs[edSelected].rot[0] = (float)luaL_optnumber(L, 1, edObjs[edSelected].rot[0]);
+        edObjs[edSelected].rot[1] = (float)luaL_optnumber(L, 2, edObjs[edSelected].rot[1]);
+        edObjs[edSelected].rot[2] = (float)luaL_optnumber(L, 3, edObjs[edSelected].rot[2]);
+    }
+    return 0;
+}
+static int l_scale_obj(lua_State* L) {
+    if (edSelected >= 0 && edObjs[edSelected].active) {
+        edObjs[edSelected].scale[0] = (float)luaL_optnumber(L, 1, edObjs[edSelected].scale[0]);
+        edObjs[edSelected].scale[1] = (float)luaL_optnumber(L, 2, edObjs[edSelected].scale[1]);
+        edObjs[edSelected].scale[2] = (float)luaL_optnumber(L, 3, edObjs[edSelected].scale[2]);
+    }
+    return 0;
+}
+static int l_color_obj(lua_State* L) {
+    if (edSelected >= 0 && edObjs[edSelected].active) {
+        edObjs[edSelected].color[0] = (float)luaL_optnumber(L, 1, edObjs[edSelected].color[0]);
+        edObjs[edSelected].color[1] = (float)luaL_optnumber(L, 2, edObjs[edSelected].color[1]);
+        edObjs[edSelected].color[2] = (float)luaL_optnumber(L, 3, edObjs[edSelected].color[2]);
+    }
+    return 0;
+}
+static int l_add_obj(lua_State* L) {
+    int shp = (int)luaL_optinteger(L, 1, 0);
+    addEditorObj(shp == 1 ? "Ball" : "Block", shp);
+    return 0;
+}
+
 static int l_spawn_toy(lua_State* L) {
     int bType = (int)luaL_optinteger(L, 1, 1);
     int tType = (int)luaL_optinteger(L, 2, 0);
@@ -637,6 +738,7 @@ void runSandboxCode(const char* script) {
     lua_register(L, "explode", l_explode);
     lua_register(L, "clear", l_clear);
     lua_register(L, "reset", l_reset);
+    lua_register(L, "move_obj", l_move_obj); lua_register(L, "rot_obj", l_rot_obj); lua_register(L, "scale_obj", l_scale_obj); lua_register(L, "color_obj", l_color_obj); lua_register(L, "add_obj", l_add_obj);
 
     if (luaL_dostring(L, script) != LUA_OK) {
         const char* err = lua_tostring(L, -1);
@@ -645,6 +747,24 @@ void runSandboxCode(const char* script) {
         snprintf(codeStatus, sizeof(codeStatus), "Lua script ran successfully!");
     }
     lua_close(L);
+}
+
+int showImportMenu = 0;
+char importFileName[64] = "halfsword.lua";
+int importNameLen = 13;
+
+void importLuaFile(const char* fname) {
+    FILE* f = fopen(fname, "rb");
+    if (!f) {
+        snprintf(codeStatus, sizeof(codeStatus), "Could not open %s", fname);
+        return;
+    }
+    size_t n = fread(codeBuffer, 1, sizeof(codeBuffer) - 1, f);
+    fclose(f);
+    codeBuffer[n] = '\0';
+    codeLen = (int)n;
+    runSandboxCode(codeBuffer);
+    snprintf(codeStatus, sizeof(codeStatus), "Imported & ran %s (%zu bytes)!", fname, n);
 }
 
 void tryGrabPhysicsBox(void) {
@@ -715,7 +835,7 @@ void updatePhysics(float dt) {
             physBoxes[i].vel[1] += worldGravity * dt;
         }
 
-        float bounce = (physBoxes[i].toyType == 2) ? -0.95f : -0.45f;
+        float bounce = (physBoxes[i].toyType == 2) ? -0.95f : ((physBoxes[i].toyType == 7) ? -0.35f : -0.45f);
 
         physBoxes[i].pos[0] += physBoxes[i].vel[0] * dt;
         int gx = (int)roundf(physBoxes[i].pos[0]);
@@ -749,8 +869,9 @@ void updatePhysics(float dt) {
                 physBoxes[i].vel[1] = 0.0f;
             } else {
                 physBoxes[i].vel[1] *= bounce;
-                physBoxes[i].vel[0] *= 0.85f;
-                physBoxes[i].vel[2] *= 0.85f;
+                float drag = (physBoxes[i].toyType == 7) ? 0.992f : 0.85f;
+                physBoxes[i].vel[0] *= drag;
+                physBoxes[i].vel[2] *= drag;
                 if (fabsf(physBoxes[i].vel[1]) < 0.8f) physBoxes[i].vel[1] = 0.0f;
             }
         }
@@ -1108,6 +1229,9 @@ glEnable(GL_MULTISAMPLE);
         printf("FRAGMENT SHADER ERROR:\n%s\n", infoLog);
     }
 
+    glBindVertexArray(0);
+    glBindVertexArray(0);
+
     unsigned int shaderProgram = glCreateProgram();
     glAttachShader(shaderProgram, vertexShader);
     glAttachShader(shaderProgram, fragmentShader);
@@ -1121,7 +1245,30 @@ glEnable(GL_MULTISAMPLE);
 
     glBindVertexArray(VAO);
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    float mainBuf[2048 * 5];
+    int baseFloats = sizeof(vertices) / sizeof(float);
+    memcpy(mainBuf, vertices, sizeof(vertices));
+    int sv = baseFloats, rings = 16, sectors = 16;
+    for (int r = 0; r < rings; r++) {
+        float y0 = cosf((float)r / rings * 3.1415926f) * 0.36f;
+        float y1 = cosf((float)(r + 1) / rings * 3.1415926f) * 0.36f;
+        float r0 = sinf((float)r / rings * 3.1415926f) * 0.36f;
+        float r1 = sinf((float)(r + 1) / rings * 3.1415926f) * 0.36f;
+        for (int sec = 0; sec < sectors; sec++) {
+            float a0 = (float)sec / sectors * 6.2831853f;
+            float a1 = (float)(sec + 1) / sectors * 6.2831853f;
+            float p[4][3] = {{r0*cosf(a0),y0,r0*sinf(a0)},{r0*cosf(a1),y0,r0*sinf(a1)},{r1*cosf(a1),y1,r1*sinf(a1)},{r1*cosf(a0),y1,r1*sinf(a0)}};
+            float uv[4][2] = {{0.0625f,0.0f},{0.09375f,0.0f},{0.09375f,0.03125f},{0.0625f,0.03125f}};
+            int tri[6] = {0,1,2,0,2,3};
+            if (sv + 30 <= 2048 * 5) for (int k = 0; k < 6; k++) {
+                mainBuf[sv++] = p[tri[k]][0]; mainBuf[sv++] = p[tri[k]][1]; mainBuf[sv++] = p[tri[k]][2];
+                mainBuf[sv++] = uv[tri[k]][0]; mainBuf[sv++] = uv[tri[k]][1];
+            }
+        }
+    }
+    int sphereStartVert = baseFloats / 5;
+    int sphereVertCount = (sv - baseFloats) / 5;
+    glBufferData(GL_ARRAY_BUFFER, sv * sizeof(float), mainBuf, GL_STATIC_DRAW);
 
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
 glEnableVertexAttribArray(0);
@@ -1208,7 +1355,62 @@ glEnableVertexAttribArray(1);
         deltaTime = currentFrame - lastFrame;
         lastFrame = currentFrame;
 
-        if (gameState == 3 && !showCodeEditor) {
+        if (gameState == 4 && edPlaying) {
+            if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS && swordSwingTimer <= 0.0f) {
+                swordSwingTimer = 0.35f;
+            }
+            if (swordSwingTimer > 0.0f) swordSwingTimer -= deltaTime;
+
+            // Attach selected object (your Sword) to your right hand and swing on Left-Click!
+            vec3 rightVec; glm_vec3_cross(camFront, camUp, rightVec); glm_vec3_normalize(rightVec);
+            vec3 swordTip = {camPos[0], camPos[1], camPos[2]};
+            if (edSelected >= 0 && edObjs[edSelected].active) {
+                float swingPhase = (swordSwingTimer > 0.0f) ? sinf((0.35f - swordSwingTimer) / 0.35f * 3.14159f) : 0.0f;
+                edObjs[edSelected].pos[0] = camPos[0] + camFront[0] * (1.3f + swingPhase * 0.7f) + rightVec[0] * (0.55f - swingPhase * 0.65f);
+                edObjs[edSelected].pos[1] = camPos[1] + camFront[1] * 1.3f - 0.35f - swingPhase * 0.25f;
+                edObjs[edSelected].pos[2] = camPos[2] + camFront[2] * (1.3f + swingPhase * 0.7f) + rightVec[2] * (0.55f - swingPhase * 0.65f);
+                edObjs[edSelected].rot[0] = -25.0f - swingPhase * 75.0f;
+                edObjs[edSelected].rot[1] = -yaw - 90.0f;
+                glm_vec3_copy(edObjs[edSelected].pos, swordTip);
+            }
+
+            // Enemies (any object taller than 1.5 or sphere above floor) march toward you & get knocked back when hit!
+            for (int i = 0; i < MAX_ED_OBJS; i++) {
+                if (!edObjs[i].active || i == edSelected) continue;
+                if (edObjs[i].scale[0] > 6.0f) continue; // Skip arena floor
+
+                // Apply knockback velocity & gravity
+                if (glm_vec3_norm(edVel[i]) > 0.05f) {
+                    edObjs[i].pos[0] += edVel[i][0] * deltaTime;
+                    edObjs[i].pos[1] += edVel[i][1] * deltaTime;
+                    edObjs[i].pos[2] += edVel[i][2] * deltaTime;
+                    edVel[i][1] -= 18.0f * deltaTime;
+                    edObjs[i].rot[0] += 240.0f * deltaTime;
+                    if (edObjs[i].pos[1] < 11.4f) {
+                        edObjs[i].pos[1] = 11.4f;
+                        glm_vec3_scale(edVel[i], 0.45f, edVel[i]);
+                        if (glm_vec3_norm(edVel[i]) < 0.4f) { glm_vec3_zero(edVel[i]); glm_vec3_zero(edObjs[i].rot); }
+                    }
+                } else if (edObjs[i].scale[1] >= 1.5f) {
+                    // March toward player!
+                    float dx = camPos[0] - edObjs[i].pos[0];
+                    float dz = camPos[2] - edObjs[i].pos[2];
+                    float dist = hypotf(dx, dz);
+                    if (dist > 1.8f && dist < 40.0f) {
+                        edObjs[i].pos[0] += (dx / dist) * 2.4f * deltaTime;
+                        edObjs[i].pos[2] += (dz / dist) * 2.4f * deltaTime;
+                    }
+                }
+
+                // Check Sword hit during active swing!
+                if (swordSwingTimer > 0.08f && glm_vec3_distance(swordTip, edObjs[i].pos) < 2.1f) {
+                    vec3 kb = {camFront[0] * 14.0f, 7.5f, camFront[2] * 14.0f};
+                    glm_vec3_copy(kb, edVel[i]);
+                }
+            }
+        }
+
+        if ((gameState == 3 || gameState == 4) && !showCodeEditor) {
         float speed = 4.5f * deltaTime;
         vec3 right, move;
 
@@ -1274,6 +1476,10 @@ glEnableVertexAttribArray(1);
              if (physBoxes[i].active && physBoxes[i].toyType == 1) detonateTNT(i);
          }
       }
+     static int ballLatch = 0;
+     if (glfwGetKey(window, GLFW_KEY_K) == GLFW_PRESS) {
+         if (!ballLatch) { spawnPhysicsToy(3, 7, 9.0f); ballLatch = 1; }
+     } else ballLatch = 0;
 
         if (glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS) selectedBlock = 4;
         if (glfwGetKey(window, GLFW_KEY_5) == GLFW_PRESS) selectedBlock = 5;
@@ -1466,6 +1672,19 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                     glDrawArrays(GL_TRIANGLES, 72, 36);
                 }
                 continue;
+            } else if (physBoxes[i].toyType == 7) {
+                float spd = hypotf(physBoxes[i].vel[0], physBoxes[i].vel[2]);
+                float rollYaw = (spd > 0.05f) ? atan2f(physBoxes[i].vel[0], physBoxes[i].vel[2]) : 0.0f;
+                float spinAngle = (float)glfwGetTime() * spd * 3.0f;
+                mat4 bpart; glm_mat4_identity(bpart);
+                glm_translate(bpart, physBoxes[i].pos);
+                glm_rotate(bpart, rollYaw, (vec3){0, 1, 0});
+                glm_rotate(bpart, spinAngle, (vec3){1, 0, 0});
+                glm_mat4_mulN((mat4 *[]){&proj, &view, &bpart}, 3, mvp);
+                glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                glUniform3f(tintLoc, 0.02f, 0.20f, 0.50f);
+                glDrawArrays(GL_TRIANGLES, sphereStartVert, sphereVertCount);
+                continue;
             } else {
                 glm_scale(model, (vec3){0.5f, 0.5f, 0.5f});
                 if (physBoxes[i].toyType == 1)      glUniform3f(tintLoc, 1.5f, 0.2f, 0.2f);
@@ -1510,6 +1729,25 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 }
             }
         }
+        if (gameState == 4) {
+            glBindVertexArray(VAO);
+            glUniform1i(shadowLoc, 0);
+            for (int i = 0; i < MAX_ED_OBJS; i++) {
+                if (!edObjs[i].active) continue;
+                mat4 em, mvp; glm_mat4_identity(em);
+                glm_translate(em, edObjs[i].pos);
+                glm_rotate(em, glm_rad(edObjs[i].rot[0]), (vec3){1,0,0});
+                glm_rotate(em, glm_rad(edObjs[i].rot[1]), (vec3){0,1,0});
+                glm_rotate(em, glm_rad(edObjs[i].rot[2]), (vec3){0,0,1});
+                glm_scale(em, edObjs[i].scale);
+                glm_mat4_mulN((mat4 *[]){&proj, &view, &em}, 3, mvp);
+                glUniformMatrix4fv(mvpLoc, 1, GL_FALSE, (float*)mvp);
+                float hi = (i == edSelected) ? 1.35f : 1.0f;
+                glUniform3f(tintLoc, edObjs[i].color[0]*hi, edObjs[i].color[1]*hi, edObjs[i].color[2]*hi);
+                if (edObjs[i].shape == 0) glDrawArrays(GL_TRIANGLES, 72, 36);
+                else glDrawArrays(GL_TRIANGLES, sphereStartVert, sphereVertCount);
+            }
+        }
         glDisable(GL_DEPTH_TEST);
         glUseProgram(uiShader);
         glBindVertexArray(crossVAO);
@@ -1517,10 +1755,20 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
         glEnable(GL_DEPTH_TEST);
 
          if (gameState == 0) {
-            if (nk_begin(ctx, "LIMITED ENGINE - Beta 0.3", nk_rect(660, 260, 600, 420), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+            if (nk_begin(ctx, "LIMITED ENGINE - Beta 0.3", nk_rect(660, 230, 600, 490), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
                 nk_layout_row_dynamic(ctx, 45, 1); nk_label(ctx, "LIMITED ENGINE (Beta 0.3 - 256x96x256)", NK_TEXT_CENTERED);
                 nk_layout_row_dynamic(ctx, 60, 1);
                 if (nk_button_label(ctx, "Play / Create New World")) gameState = 1;
+                if (nk_button_label(ctx, "Make Your Own Game Editor")) {
+                    memset(world, 0, sizeof(world));
+                    memset(switchOn, 0, sizeof(switchOn));
+                    for (int i = 0; i < MAX_PHYS_BOXES; i++) physBoxes[i].active = 0;
+                    camPos[0] = 128.0f; camPos[1] = 13.0f; camPos[2] = 136.0f;
+                    yaw = -90.0f; pitch = -12.0f;
+                    worldMeshDirty = 1;
+                    showCodeEditor = 0;
+                    gameState = 4;
+                }
                 if (nk_button_label(ctx, "Load Saved World"))        gameState = 2;
                 if (nk_button_label(ctx, "Resume Current World"))    gameState = 3;
                 if (nk_button_label(ctx, "Quit Engine"))             glfwSetWindowShouldClose(window, 1);
@@ -1551,6 +1799,84 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
                 nk_layout_row_dynamic(ctx, 48, 1); if (nk_button_label(ctx, "Back to Menu")) gameState = 0;
             }
             nk_end(ctx);
+        } else if (gameState == 4) {
+            if (nk_begin(ctx, "EditorTopBar", nk_rect(0, 0, 1920, 50), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BORDER)) {
+                nk_layout_row_dynamic(ctx, 34, 11);
+                if (nk_button_label(ctx, edPlaying ? "[STOP]" : "PLAY")) {
+                    edPlaying = !edPlaying;
+                    if (edPlaying) {
+                        for (int k = 0; k < MAX_ED_OBJS; k++) {
+                            glm_vec3_copy(edObjs[k].pos, edSavedPos[k]);
+                            glm_vec3_copy(edObjs[k].rot, edSavedRot[k]);
+                            glm_vec3_zero(edVel[k]);
+                        }
+                    } else {
+                        for (int k = 0; k < MAX_ED_OBJS; k++) {
+                            glm_vec3_copy(edSavedPos[k], edObjs[k].pos);
+                            glm_vec3_copy(edSavedRot[k], edObjs[k].rot);
+                            glm_vec3_zero(edVel[k]);
+                        }
+                    }
+                }
+                if (nk_button_label(ctx, "+ Add Block"))  addEditorObj("Block", 0);
+                if (nk_button_label(ctx, "+ Add Ball"))   addEditorObj("Ball", 1);
+                if (nk_button_label(ctx, edMode == 0 ? "[Move]" : "Move"))     edMode = 0;
+                if (nk_button_label(ctx, edMode == 1 ? "[Rotate]" : "Rotate")) edMode = 1;
+                if (nk_button_label(ctx, edMode == 2 ? "[Scale]" : "Scale"))   edMode = 2;
+                if (nk_button_label(ctx, "Duplicate") && edSelected >= 0 && edObjs[edSelected].active) {
+                    int src = edSelected, dst = addEditorObj("Copy", edObjs[src].shape);
+                    if (dst != -1) {
+                        glm_vec3_copy(edObjs[src].pos, edObjs[dst].pos); edObjs[dst].pos[0] += 1.2f;
+                        glm_vec3_copy(edObjs[src].rot, edObjs[dst].rot);
+                        glm_vec3_copy(edObjs[src].scale, edObjs[dst].scale);
+                        glm_vec3_copy(edObjs[src].color, edObjs[dst].color);
+                    }
+                }
+                if (nk_button_label(ctx, "Delete") && edSelected >= 0) { edObjs[edSelected].active = 0; edSelected = -1; }
+                if (nk_button_label(ctx, showCodeEditor ? "Hide Code" : "</> Code")) showCodeEditor = !showCodeEditor;
+                if (nk_button_label(ctx, showImportMenu ? "Close Import" : "Import")) showImportMenu = !showImportMenu;
+                if (nk_button_label(ctx, showImportMenu ? "Close Import" : "Import")) showImportMenu = !showImportMenu;
+                if (nk_button_label(ctx, "Main Menu")) gameState = 0;
+            }
+            nk_end(ctx);
+
+            if (nk_begin(ctx, "Objects", nk_rect(10, 60, 250, 950), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 28, 1);
+                for (int i = 0; i < MAX_ED_OBJS; i++) {
+                    if (!edObjs[i].active) continue;
+                    char lbl[48]; snprintf(lbl, sizeof(lbl), "%s%s", (i == edSelected) ? "> " : "  ", edObjs[i].name);
+                    if (nk_button_label(ctx, lbl)) edSelected = i;
+                }
+            }
+            nk_end(ctx);
+
+            if (nk_begin(ctx, "Inspector", nk_rect(1580, 60, 330, 950), NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                if (edSelected >= 0 && edObjs[edSelected].active) {
+                    EditorObj* eo = &edObjs[edSelected];
+                    nk_layout_row_dynamic(ctx, 26, 1); nk_labelf(ctx, NK_TEXT_LEFT, "Selected: %s", eo->name);
+                    float* vec = (edMode == 0) ? eo->pos : ((edMode == 1) ? eo->rot : eo->scale);
+                    const char* modeLbl = (edMode == 0) ? "Move (Position)" : ((edMode == 1) ? "Rotate (Degrees)" : "Scale (Size)");
+                    float step = (edMode == 1) ? 5.0f : 0.1f, minV = (edMode == 1) ? -360.0f : -250.0f, maxV = (edMode == 1) ? 360.0f : 250.0f;
+                    nk_layout_row_dynamic(ctx, 24, 1); nk_label(ctx, modeLbl, NK_TEXT_LEFT);
+                    nk_layout_row_dynamic(ctx, 30, 1);
+                    vec[0] = nk_propertyf(ctx, "#X:", minV, vec[0], maxV, step, step * 0.5f);
+                    vec[1] = nk_propertyf(ctx, "#Y:", minV, vec[1], maxV, step, step * 0.5f);
+                    vec[2] = nk_propertyf(ctx, "#Z:", minV, vec[2], maxV, step, step * 0.5f);
+                    nk_layout_row_dynamic(ctx, 24, 1); nk_label(ctx, "Color (R / G / B)", NK_TEXT_LEFT);
+                    nk_layout_row_dynamic(ctx, 28, 3);
+                    eo->color[0] = nk_propertyf(ctx, "#R", 0.0f, eo->color[0], 2.0f, 0.05f, 0.02f);
+                    eo->color[1] = nk_propertyf(ctx, "#G", 0.0f, eo->color[1], 2.0f, 0.05f, 0.02f);
+                    eo->color[2] = nk_propertyf(ctx, "#B", 0.0f, eo->color[2], 2.0f, 0.05f, 0.02f);
+                } else {
+                    nk_layout_row_dynamic(ctx, 28, 1); nk_label(ctx, "Click '+ Add Block' at top", NK_TEXT_LEFT);
+                }
+                nk_layout_row_dynamic(ctx, 32, 1);
+                if (nk_button_label(ctx, "Run Inspector Audit")) runEditorAudit();
+                nk_layout_row_dynamic(ctx, 220, 1);
+                int aLen = (int)strlen(edAudit);
+                nk_edit_string(ctx, NK_EDIT_BOX | NK_EDIT_MULTILINE | NK_EDIT_READ_ONLY, edAudit, &aLen, sizeof(edAudit) - 1, nk_filter_default);
+            }
+            nk_end(ctx);
         } else {
         if (nk_begin(ctx, "HotbarHUD", nk_rect(660, 15, 600, 42), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BORDER)) {
             const char* bnames[12] = {"[1] Grass", "[1] Grass", "[2] Dirt", "[3] Stone", "[4] Switch (F)", "[5] Wire", "[6] Lamp", "[7] NOT Gate", "[8] Wood Log", "[9] TNT Block (F/Wire)", "[0] Tall Grass (Walk-Through)", "[Scroll] Tree Leaves"};
@@ -1560,13 +1886,14 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
         }
         nk_end(ctx);
         if (nk_begin(ctx, "Sandbox Bar", nk_rect(160, 940, 1600, 65), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
-         nk_layout_row_dynamic(ctx, 40, 12);
+         nk_layout_row_dynamic(ctx, 40, 13);
          if (nk_button_label(ctx, "+ Grass Cube")) spawnPhysicsBox(1, 5.0f);
          if (nk_button_label(ctx, "+ Stone Cube")) spawnPhysicsBox(3, 5.0f);
          if (nk_button_label(ctx, "TNT Crate"))    spawnPhysicsToy(3, 1, 7.0f);
          if (nk_button_label(ctx, "Bouncy Box"))   spawnPhysicsToy(3, 2, 7.0f);
          if (nk_button_label(ctx, "Zero-G Box"))   spawnPhysicsToy(3, 3, 5.0f);
          if (nk_button_label(ctx, "+ Chicken"))    spawnPhysicsToy(3, 6, 4.0f);
+         if (nk_button_label(ctx, "+ Ball"))       spawnPhysicsToy(3, 7, 15.0f);
          if (nk_button_label(ctx, "+100 Mix")) {
              for (int i = 0; i < 100; i++) {
                  int bType = ((i % 10) == 8) ? 11 : ((i % 10) + 1);
@@ -1593,7 +1920,6 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
      }
      nk_end(ctx);
 
-        if (showCodeEditor) {
   if (showSaveMenu) {
          if (nk_begin(ctx, "World Saves & Loads", nk_rect(40, 40, 420, 320),
                       NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
@@ -1630,13 +1956,89 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
      }
 
 
-            if (nk_begin(ctx, "Sandbox Code Editor", nk_rect(1480, 40, 420, 520),
-                         NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
-                nk_layout_row_dynamic(ctx, 25, 1);
-                nk_label(ctx, "Type Sandbox Commands:", NK_TEXT_LEFT);
+        }
+        if (gameState == 4 && showImportMenu) {
+            if (nk_begin(ctx, "Import .lua Game Script", nk_rect(640, 220, 640, 460), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 28, 1);
+                nk_label(ctx, "Click any .lua file in ~/MyEngine or type filename:", NK_TEXT_LEFT);
 
-                 nk_layout_row_dynamic(ctx, 320, 1);
-                nk_edit_string(ctx, NK_EDIT_BOX, codeBuffer, &codeLen, sizeof(codeBuffer) - 1, nk_filter_default);
+                DIR* d = opendir(".");
+                if (d) {
+                    struct dirent* dir;
+                    while ((dir = readdir(d)) != NULL) {
+                        size_t len = strlen(dir->d_name);
+                        if (len > 4 && strcmp(dir->d_name + len - 4, ".lua") == 0) {
+                            nk_layout_row_dynamic(ctx, 34, 1);
+                            if (nk_button_label(ctx, dir->d_name)) {
+                                strncpy(importFileName, dir->d_name, sizeof(importFileName) - 1);
+                                importNameLen = (int)strlen(importFileName);
+                                importLuaFile(importFileName);
+                                showImportMenu = 0;
+                            }
+                        }
+                    }
+                    closedir(d);
+                }
+
+                nk_layout_row_dynamic(ctx, 34, 2);
+                nk_edit_string(ctx, NK_EDIT_SIMPLE, importFileName, &importNameLen, sizeof(importFileName) - 1, nk_filter_default);
+                importFileName[importNameLen] = '\0';
+                if (nk_button_label(ctx, "Import & Run File")) {
+                    importLuaFile(importFileName);
+                    showImportMenu = 0;
+                }
+
+                nk_layout_row_dynamic(ctx, 32, 1);
+                if (nk_button_label(ctx, "Close")) showImportMenu = 0;
+            }
+            nk_end(ctx);
+        }
+
+        if (gameState == 4 && showImportMenu) {
+            if (nk_begin(ctx, "Import .lua Game Script", nk_rect(640, 220, 640, 460), NK_WINDOW_BORDER | NK_WINDOW_MOVABLE | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 28, 1);
+                nk_label(ctx, "Click any .lua file in ~/MyEngine or type filename:", NK_TEXT_LEFT);
+
+                DIR* d = opendir(".");
+                if (d) {
+                    struct dirent* dir;
+                    while ((dir = readdir(d)) != NULL) {
+                        size_t len = strlen(dir->d_name);
+                        if (len > 4 && strcmp(dir->d_name + len - 4, ".lua") == 0) {
+                            nk_layout_row_dynamic(ctx, 34, 1);
+                            if (nk_button_label(ctx, dir->d_name)) {
+                                strncpy(importFileName, dir->d_name, sizeof(importFileName) - 1);
+                                importNameLen = (int)strlen(importFileName);
+                                importLuaFile(importFileName);
+                                showImportMenu = 0;
+                            }
+                        }
+                    }
+                    closedir(d);
+                }
+
+                nk_layout_row_dynamic(ctx, 34, 2);
+                nk_edit_string(ctx, NK_EDIT_SIMPLE, importFileName, &importNameLen, sizeof(importFileName) - 1, nk_filter_default);
+                importFileName[importNameLen] = '\0';
+                if (nk_button_label(ctx, "Import & Run File")) {
+                    importLuaFile(importFileName);
+                    showImportMenu = 0;
+                }
+
+                nk_layout_row_dynamic(ctx, 32, 1);
+                if (nk_button_label(ctx, "Close")) showImportMenu = 0;
+            }
+            nk_end(ctx);
+        }
+
+        if (showCodeEditor && (gameState == 3 || gameState == 4)) {
+            struct nk_rect ceRect = (gameState == 4) ? nk_rect(0, 50, 1920, 1030) : nk_rect(1480, 40, 420, 520);
+            if (nk_begin(ctx, "Lua 5.4 Code Editor", ceRect, NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
+                nk_layout_row_dynamic(ctx, 25, 1);
+                nk_label(ctx, (gameState == 4) ? "Fullscreen Lua 5.4 Editor (add_obj, move_obj, rot_obj, scale_obj, color_obj):" : "Type Sandbox Commands:", NK_TEXT_LEFT);
+
+                nk_layout_row_dynamic(ctx, (gameState == 4) ? 840 : 320, 1);
+                nk_edit_string(ctx, NK_EDIT_BOX | NK_EDIT_MULTILINE, codeBuffer, &codeLen, sizeof(codeBuffer) - 1, nk_filter_default);
                 codeBuffer[codeLen] = '\0';
 
                 nk_layout_row_dynamic(ctx, 40, 4);
@@ -1670,7 +2072,6 @@ int mvpLoc = glGetUniformLocation(shaderProgram, "mvp");
             nk_end(ctx);
         }
 
-        }
         nk_glfw3_render(&glfw, NK_ANTI_ALIASING_ON, 512 * 1024, 128 * 1024);
         glEnable(GL_DEPTH_TEST);
 
